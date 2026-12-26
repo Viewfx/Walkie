@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>Walkie Intercom — versión GitHub</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;900&family=IBM+Plex+Mono:wght@500;700&display=swap" rel="stylesheet" />
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  :root{
+    color-scheme: light dark;
+    --bg:#dde3e7; --ink:#141a20; --muted:#54616c; --card:#f4f6f7; --line:#c3ccd2;
+    --panel:#151c23; --panel2:#1d262f; --panel-ink:#f2f5f7; --panel-muted:#93a3ae;
+    --orange:#ff6a00; --orange-dark:#d95400; --ok:#0d9d6c; --warn:#c77d00; --bad:#d63a2f;
+    --amber:#ffc24d; --teal:#22d3a5;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#0d1116; --ink:#e8edf0; --muted:#93a3ae; --card:#161d24; --line:#2a353f; }
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html{ -webkit-text-size-adjust:100%; }
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding-bottom:max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px));
+  }
+  button, input{ font:inherit; }
+  button{ min-height:44px; cursor:pointer; }
+  .wrap{ max-width:640px; margin:0 auto; padding:18px 16px 40px; }
+  @media (min-width:980px){ .wrap{ max-width:1060px; } }
+
+  .device{
+    background:linear-gradient(180deg,var(--panel2),var(--panel));
+    color:var(--panel-ink); border-radius:26px; padding:22px 20px 24px;
+    box-shadow:0 18px 40px rgba(10,16,22,.35), inset 0 1px 0 rgba(255,255,255,.08);
+    border:1px solid rgba(255,255,255,.07);
+  }
+  .antenna{ display:flex; align-items:center; gap:10px; color:var(--panel-muted);
+    font-family:"IBM Plex Mono",monospace; font-size:12px; letter-spacing:.14em; text-transform:uppercase; }
+  .antenna .bars{ display:inline-flex; align-items:flex-end; gap:2px; }
+  .antenna .bars i{ display:block; width:4px; background:var(--teal); border-radius:1px; }
+  .antenna .bars i:nth-child(1){height:5px}.antenna .bars i:nth-child(2){height:8px}
+  .antenna .bars i:nth-child(3){height:11px}.antenna .bars i:nth-child(4){height:14px}
+  h1{ margin:10px 0 4px; font-size:clamp(30px,7vw,44px); font-weight:900; letter-spacing:-.01em; line-height:1.02; }
+  h1 .o{ color:var(--orange); }
+  .sub{ margin:0 0 18px; color:var(--panel-muted); font-size:16px; line-height:1.45; }
+
+  label.field{ display:block; margin:0 0 14px; }
+  label.field span{ display:block; font-size:13px; font-weight:700; letter-spacing:.08em;
+    text-transform:uppercase; color:var(--panel-muted); margin-bottom:7px; }
+  input[type="text"]{
+    width:100%; min-height:54px; border-radius:14px; border:2px solid #33414d;
+    background:#0e141a; color:var(--panel-ink); padding:12px 16px; font-size:19px; outline:none;
+  }
+  input[type="text"]:focus{ border-color:var(--orange); }
+  #codeInput{ font-family:"IBM Plex Mono",monospace; font-weight:700; letter-spacing:.35em;
+    text-transform:uppercase; text-align:center; font-size:26px; }
+  .row{ display:flex; gap:12px; flex-wrap:wrap; }
+  .row > *{ flex:1 1 200px; }
+  .btn{
+    border:0; border-radius:14px; padding:14px 18px; font-weight:900; font-size:17px;
+    background:var(--orange); color:#fff; box-shadow:0 6px 0 var(--orange-dark);
+    transition:transform .06s, box-shadow .06s;
+  }
+  .btn:active{ transform:translateY(4px); box-shadow:0 2px 0 var(--orange-dark); }
+  .btn.ghost{ background:#26313b; color:var(--panel-ink); box-shadow:0 6px 0 #131a20; }
+  .btn.ghost:active{ box-shadow:0 2px 0 #131a20; }
+  .btn:disabled{ opacity:.45; cursor:not-allowed; }
+  .or{ display:flex; align-items:center; gap:12px; color:var(--panel-muted);
+    margin:20px 0 16px; font-size:13px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; }
+  .or::before,.or::after{ content:""; flex:1; height:1px; background:#33414d; }
+  .note{ color:var(--panel-muted); font-size:14px; line-height:1.5; margin:16px 0 0; }
+  .note strong{ color:var(--amber); }
+
+  /* Room */
+  .room-head{ display:flex; align-items:flex-start; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+  .room-code{ font-family:"IBM Plex Mono",monospace; font-weight:700; font-size:clamp(34px,9vw,48px);
+    letter-spacing:.22em; line-height:1; color:#fff; }
+  .room-code small{ display:block; font-size:12px; letter-spacing:.16em; color:var(--panel-muted);
+    text-transform:uppercase; margin-bottom:6px; font-family:"Archivo",sans-serif; font-weight:700; }
+  .status{ display:inline-flex; align-items:center; gap:8px; font-family:"IBM Plex Mono",monospace;
+    font-size:13px; color:var(--panel-muted); padding-top:6px; }
+  .dot{ width:11px; height:11px; border-radius:50%; background:var(--warn); flex:none; }
+  .dot.on{ background:var(--teal); box-shadow:0 0 10px var(--teal); }
+  .dot.off{ background:var(--bad); }
+  .mini{ min-height:40px; border-radius:10px; border:1px solid #3a4854; background:#222d37;
+    color:var(--panel-ink); padding:8px 14px; font-weight:700; font-size:14px; }
+  .people{ display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 4px; min-height:34px; }
+  .chip{ display:inline-flex; align-items:center; gap:7px; background:#222d37; border:1px solid #33414d;
+    border-radius:999px; padding:7px 13px; font-size:14px; font-weight:700; }
+  .chip i{ width:8px; height:8px; border-radius:50%; background:var(--teal); flex:none; }
+  .chip.speaking{ border-color:var(--orange); color:var(--amber); }
+  .chip.speaking i{ background:var(--orange); animation:blink .5s infinite alternate; }
+  @keyframes blink{ from{opacity:.35} to{opacity:1} }
+
+  .screen{
+    margin:16px 0 6px; background:#0a0f14; border:1px solid #2b3742; border-radius:18px;
+    padding:18px; min-height:132px; display:flex; flex-direction:column; justify-content:center;
+    box-shadow:inset 0 0 30px rgba(0,0,0,.55);
+  }
+  .screen .who{ font-family:"IBM Plex Mono",monospace; font-size:13px; letter-spacing:.12em;
+    text-transform:uppercase; color:var(--teal); margin-bottom:8px; }
+  .screen .who.rec{ color:var(--orange); }
+  .screen .txt{ font-size:clamp(26px,6.4vw,38px); font-weight:700; line-height:1.22; color:#fff;
+    overflow-wrap:break-word; }
+  .screen .txt.placeholder{ color:#5d6d79; font-weight:500; font-size:clamp(20px,5vw,26px); }
+
+  .ptt-zone{ display:flex; flex-direction:column; align-items:center; padding:20px 0 8px; }
+  #ptt{
+    width:min(250px,72vw); aspect-ratio:1; border-radius:50%; border:0; color:#fff;
+    background:radial-gradient(circle at 35% 28%, #ffa04d, var(--orange) 55%, var(--orange-dark));
+    box-shadow:0 14px 0 #a83f00, 0 26px 44px rgba(0,0,0,.5), inset 0 -10px 24px rgba(0,0,0,.25);
+    font-family:"Archivo",sans-serif; font-weight:900; font-size:27px; line-height:1.15;
+    padding:24px; touch-action:none; user-select:none; -webkit-user-select:none;
+    transition:transform .06s, box-shadow .06s;
+  }
+  #ptt small{ display:block; font-size:14px; font-weight:700; opacity:.9; margin-top:6px; }
+  #ptt.rec{
+    transform:translateY(10px);
+    box-shadow:0 4px 0 #a83f00, 0 0 0 10px rgba(255,106,0,.28), 0 0 60px rgba(255,106,0,.55);
+    background:radial-gradient(circle at 35% 28%, #ff7a59, #f43f1e 55%, #c22e12);
+  }
+  #ptt:disabled{ opacity:.5; }
+  .recbar{ width:min(250px,72vw); height:8px; border-radius:99px; background:#26313b; margin-top:20px; overflow:hidden; }
+  .recbar i{ display:block; height:100%; width:0; background:var(--orange); border-radius:99px; }
+  .ptt-hint{ color:var(--panel-muted); font-size:14px; margin:12px 0 0; text-align:center; line-height:1.5; }
+
+  .toggles{ display:grid; gap:10px; margin:20px 0 4px; }
+  @media (min-width:640px){ .toggles{ grid-template-columns:1fr 1fr; } }
+  .toggle{
+    display:flex; align-items:center; gap:12px; background:#1c262f; border:1px solid #2e3b47;
+    border-radius:14px; padding:13px 15px; cursor:pointer; min-height:56px;
+  }
+  .toggle input{ width:24px; height:24px; accent-color:var(--orange); flex:none; margin:0; }
+  .toggle b{ display:block; font-size:15px; }
+  .toggle span{ display:block; color:var(--panel-muted); font-size:13px; line-height:1.4; margin-top:2px; }
+
+  .toast{
+    margin:16px 0 0; border-radius:12px; padding:13px 16px; font-size:15px; line-height:1.45;
+    background:#2a2113; border:1px solid #6b5216; color:#ffd98a; display:none;
+  }
+  .toast.show{ display:block; }
+
+  .cols{ display:grid; gap:18px; margin-top:18px; }
+  @media (min-width:980px){ .cols{ grid-template-columns:1.15fr .85fr; align-items:start; } }
+  .card{ background:var(--card); border:1px solid var(--line); border-radius:20px; padding:20px; }
+  .card h2{ margin:0 0 6px; font-size:21px; font-weight:900; }
+  .card p{ color:var(--muted); line-height:1.55; margin:0 0 12px; font-size:15px; }
+  .card ol{ margin:0 0 14px; padding-left:22px; line-height:1.65; font-size:15px; }
+  .card code{ font-family:"IBM Plex Mono",monospace; font-size:.92em; background:rgba(127,140,150,.18);
+    padding:1px 6px; border-radius:6px; }
+  .hist-empty{ color:var(--muted); font-size:15px; line-height:1.55; }
+  .msg{ display:flex; gap:12px; align-items:flex-start; padding:13px 0; border-top:1px solid var(--line); }
+  .msg:first-of-type{ border-top:0; }
+  .play{ flex:none; width:46px; height:46px; border-radius:50%; border:0; background:var(--orange);
+    color:#fff; font-size:17px; display:grid; place-items:center; }
+  .play.playing{ background:var(--ok); }
+  .msg .meta{ font-size:13px; color:var(--muted); font-family:"IBM Plex Mono",monospace; }
+  .msg .meta b{ color:var(--ink); font-family:"Archivo",sans-serif; font-size:15px; }
+  .msg .body{ font-size:16px; line-height:1.45; margin-top:3px; overflow-wrap:break-word; }
+  .msg .body.none{ color:var(--muted); font-style:italic; }
+  .hidden{ display:none !important; }
+  @media (prefers-reduced-motion: reduce){
+    *{ animation:none !important; transition:none !important; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+
+  <!-- ======== ENTRADA ======== -->
+  <section class="device" id="joinView" aria-label="Entrar en una sala">
+    <div class="antenna"><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span> Intercom · iPhone y Android</div>
+    <h1>Walkie <span class="o">Intercom</span></h1>
+    <p class="sub">Crea una sala, pasa el código a tu equipo y a hablar: mantén pulsado, habla y suelta. Sin instalar nada.</p>
+
+    <label class="field"><span>Tu nombre</span>
+      <input type="text" id="nameInput" autocomplete="name" maxlength="24" placeholder="Ej.: Sergio" />
+    </label>
+
+    <button class="btn" id="createBtn" style="width:100%">Crear sala nueva</button>
+
+    <div class="or">o entra con un código</div>
+
+    <label class="field"><span>Código de sala</span>
+      <input type="text" id="codeInput" maxlength="5" autocapitalize="characters" autocomplete="off"
+             spellcheck="false" placeholder="·····" aria-label="Código de sala de 5 caracteres" />
+    </label>
+    <button class="btn ghost" id="joinBtn" style="width:100%">Entrar en la sala</button>
+
+    <p class="note">La voz viaja por un <strong>servicio público gratuito</strong> (MQTT), porque GitHub Pages no tiene servidor.
+      Quien tenga el código puede entrar y escuchar: úsalo con tu equipo y no digas datos sensibles.</p>
+    <div class="toast" id="joinToast" role="alert"></div>
+  </section>
+
+  <!-- ======== SALA ======== -->
+  <section class="device hidden" id="roomView" aria-label="Sala de walkie">
+    <div class="room-head">
+      <div class="room-code"><small>Sala · pasa este código</small><span id="roomCode">·····</span></div>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
+        <span class="status"><span class="dot" id="statusDot"></span><span id="statusTxt">Conectando…</span></span>
+        <span style="display:flex;gap:8px">
+          <button class="mini" id="copyCodeBtn" type="button">Copiar código</button>
+          <button class="mini" id="leaveBtn" type="button">Salir</button>
+        </span>
+      </div>
+    </div>
+
+    <div class="people" id="people" aria-label="Personas en la sala"></div>
+
+    <div class="screen" aria-live="polite">
+      <div class="who" id="screenWho">En espera</div>
+      <div class="txt placeholder" id="screenTxt">Mantén pulsado el botón naranja y habla. Lo que digan los demás sonará solo y se leerá aquí en grande.</div>
+    </div>
+
+    <div class="ptt-zone">
+      <button id="ptt" type="button" aria-label="Mantener pulsado para hablar">HABLAR<small>mantén pulsado</small></button>
+      <div class="recbar" aria-hidden="true"><i id="recFill"></i></div>
+      <p class="ptt-hint">Máximo 20 segundos por mensaje. Al soltar, suena en el móvil de los demás.</p>
+    </div>
+
+    <div class="toggles">
+      <label class="toggle">
+        <input type="checkbox" id="transcriptToggle" checked />
+        <span><b>Transcripción en texto grande</b><span>Tu voz se escribe en español en directo, en tu pantalla y en la de los demás.</span></span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="headsetToggle" />
+        <span><b>Botón del auricular con cable</b><span>Una pulsación del botón del micro empieza a grabar y otra envía, sin tocar la pantalla.</span></span>
+      </label>
+    </div>
+
+    <div class="toast" id="roomToast" role="alert"></div>
+  </section>
+
+  <div class="cols">
+    <section class="card hidden" id="historyCard" aria-label="Historial de mensajes">
+      <h2>Mensajes</h2>
+      <p>Toca ▶ para volver a escuchar cualquier mensaje.</p>
+      <div id="history"><p class="hist-empty">Todavía no hay mensajes en esta sala.</p></div>
+    </section>
+
+    <section class="card" aria-label="Subirlo a GitHub Pages">
+      <h2>Subirlo a GitHub Pages</h2>
+      <p>Esta página es un único archivo HTML, sin servidor propio: la voz pasa por el servicio público MQTT.
+         Descárgalo y súbelo tal cual.</p>
+      <ol>
+        <li>Pulsa <b>«Descargar index.html»</b>.</li>
+        <li>En GitHub crea un repositorio (por ejemplo <code>walkie</code>) y sube el archivo con <b>Add file → Upload files</b>. Tiene que llamarse <code>index.html</code>.</li>
+        <li>Ve a <b>Settings → Pages</b>, elige la rama <code>main</code> y guarda.</li>
+        <li>En un minuto tendrás tu dirección <code>tuusuario.github.io/walkie</code>. Compártela por WhatsApp y que cada uno entre con el código de sala.</li>
+      </ol>
+      <p>Importante: ábrelo desde esa dirección <code>https</code>, no desde el archivo suelto, o el navegador no dejará usar el micrófono.</p>
+      <button class="btn" id="downloadBtn" type="button" style="width:100%">Descargar index.html para GitHub</button>
+    </section>
+  </div>
+</main>
+
+<audio id="silentLoop" loop playsinline preload="auto" class="hidden"></audio>
+
+<script>
+"use strict";
+/* ============================================================
+   Walkie Intercom — versión GitHub Pages (HTML estático)
+   Transporte: MQTT sobre WebSocket en un broker público gratuito.
+   Audio: ADPCM 16 kHz propio (sin códecs del navegador), para que
+   un mensaje grabado en Android suene igual en iPhone y al revés.
+   ============================================================ */
+var PRISTINE_HTML = "<!doctype html>\n" + document.documentElement.outerHTML;
+
+var $ = function(id){ return document.getElementById(id); };
+var MAX_SECONDS = 20;
+var SAMPLE_RATE = 16000;
+var BROKERS = [
+  { label:"Servidor A", url:"wss://broker.emqx.io:8084/mqtt" },
+  { label:"Servidor B", url:"wss://broker.hivemq.com:8884/mqtt" }
+];
+var TOPIC_ROOT = "walkie-intercom-sergio/v1/";
+
+var state = {
+  client:null, brokerIdx:0, connected:false, everConnected:false,
+  room:"", name:"", myId:"u" + Math.random().toString(36).slice(2,10),
+  people:{}, seen:{}, history:[], playQueue:[], playing:false,
+  micStream:null, audioCtx:null, source:null, processor:null, analyser:null,
+  recording:false, recChunks:[], recStartedAt:0, recTimer:null, recId:"",
+  recognition:null, finalText:"", interimText:"", lastLiveSent:0,
+  headsetOn:false, connectTimer:null, heartbeat:null, leaving:false
+};
+
+/* ---------------- Códec ADPCM (IMA) ---------------- */
+/*CODEC-START*/
+var ADPCM_INDEX = [-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8];
+var ADPCM_STEP = [7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+function adpcmEncode(samples){ /* Float32 -1..1 -> Uint8Array (4 bits/muestra) */
+  var out = new Uint8Array(Math.ceil(samples.length/2));
+  var pred = 0, idx = 0;
+  for (var i=0;i<samples.length;i++){
+    var step = ADPCM_STEP[idx];
+    var diff = Math.round(samples[i]*32767) - pred;
+    var code = 0;
+    if (diff < 0){ code = 8; diff = -diff; }
+    var delta = step >> 3;
+    if (diff >= step){ code |= 4; diff -= step; delta += step; }
+    if (diff >= (step>>1)){ code |= 2; diff -= (step>>1); delta += (step>>1); }
+    if (diff >= (step>>2)){ code |= 1; delta += (step>>2); }
+    pred += (code & 8) ? -delta : delta;
+    if (pred > 32767) pred = 32767; else if (pred < -32768) pred = -32768;
+    idx += ADPCM_INDEX[code];
+    if (idx < 0) idx = 0; else if (idx > 88) idx = 88;
+    if (i % 2 === 0) out[i>>1] = code << 4; else out[i>>1] |= code;
+  }
+  return out;
+}
+function adpcmDecode(bytes, count){ /* Uint8Array -> Float32Array */
+  var out = new Float32Array(count);
+  var pred = 0, idx = 0;
+  for (var i=0;i<count;i++){
+    var code = (i % 2 === 0) ? (bytes[i>>1] >> 4) : (bytes[i>>1] & 15);
+    var step = ADPCM_STEP[idx];
+    var delta = step >> 3;
+    if (code & 4) delta += step;
+    if (code & 2) delta += step >> 1;
+    if (code & 1) delta += step >> 2;
+    pred += (code & 8) ? -delta : delta;
+    if (pred > 32767) pred = 32767; else if (pred < -32768) pred = -32768;
+    idx += ADPCM_INDEX[code];
+    if (idx < 0) idx = 0; else if (idx > 88) idx = 88;
+    out[i] = pred / 32768;
+  }
+  return out;
+}
+/*CODEC-END*/
+
+function bytesToB64(bytes){
+  var s = "", CH = 0x8000;
+  for (var i=0;i<bytes.length;i+=CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i+CH));
+  return btoa(s);
+}
+function b64ToBytes(b64){
+  var s = atob(b64), out = new Uint8Array(s.length);
+  for (var i=0;i<s.length;i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+/* ---------------- Utilidades UI ---------------- */
+function toast(id, msg){
+  var el = $(id); el.textContent = msg; el.classList.add("show");
+  clearTimeout(el._t); el._t = setTimeout(function(){ el.classList.remove("show"); }, 7000);
+}
+function esc(s){
+  return String(s||"").replace(/[&<>"']/g, function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+  });
+}
+function setScreen(who, text, opts){
+  opts = opts || {};
+  var w = $("screenWho"), t = $("screenTxt");
+  w.textContent = who; w.className = "who" + (opts.rec ? " rec" : "");
+  t.textContent = text;
+  t.className = "txt" + (opts.placeholder ? " placeholder" : "");
+}
+function setStatus(txt, cls){
+  $("statusTxt").textContent = txt;
+  $("statusDot").className = "dot" + (cls ? " " + cls : "");
+}
+function beep(freq, ms, when, vol){
+  if (!state.audioCtx) return;
+  var ctx = state.audioCtx, t0 = ctx.currentTime + (when||0);
+  var o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = "sine"; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol||0.12, t0+0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + ms/1000);
+  o.connect(g); g.connect(ctx.destination);
+  o.start(t0); o.stop(t0 + ms/1000 + 0.05);
+}
+function vibrate(p){ try{ if (navigator.vibrate) navigator.vibrate(p); }catch(e){} }
+
+/* ---------------- Sala: entrar / salir ---------------- */
+function makeCode(){
+  var chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", c = "";
+  for (var i=0;i<5;i++) c += chars[Math.floor(Math.random()*chars.length)];
+  return c;
+}
+function enterRoom(code){
+  var name = $("nameInput").value.trim();
+  if (!name){ toast("joinToast","Escribe tu nombre para que los demás sepan quién habla."); $("nameInput").focus(); return; }
+  if (!/^[A-Z0-9]{5}$/.test(code)){ toast("joinToast","El código de sala tiene 5 caracteres, letras y números."); $("codeInput").focus(); return; }
+  state.name = name; state.room = code; state.leaving = false;
+  $("roomCode").textContent = code;
+  $("joinView").classList.add("hidden");
+  $("roomView").classList.remove("hidden");
+  $("historyCard").classList.remove("hidden");
+  renderPeople();
+  ensureAudioCtx(); /* gesto del usuario: desbloquea el sonido en iPhone */
+  connectBroker(0);
+  window.scrollTo(0,0);
+}
+function leaveRoom(){
+  state.leaving = true;
+  if (state.recording) stopRecording(true);
+  publishPresence(true);
+  clearInterval(state.heartbeat);
+  if (state.client){ try{ state.client.end(true); }catch(e){} state.client = null; }
+  state.connected = false; state.people = {}; state.playQueue = [];
+  setHeadset(false); $("headsetToggle").checked = false;
+  $("roomView").classList.add("hidden");
+  $("historyCard").classList.add("hidden");
+  $("joinView").classList.remove("hidden");
+  window.scrollTo(0,0);
+}
+
+/* ---------------- MQTT ---------------- */
+function topic(kind){ return TOPIC_ROOT + state.room + "/" + kind; }
+function connectBroker(idx){
+  state.brokerIdx = idx;
+  var broker = BROKERS[idx];
+  setStatus("Conectando · " + broker.label + "…", "");
+  if (typeof mqtt === "undefined"){
+    setStatus("Sin conexión", "off");
+    toast("roomToast","No se ha podido cargar el servicio de mensajería. Revisa tu conexión a internet y recarga la página.");
+    return;
+  }
+  var client = mqtt.connect(broker.url, {
+    clientId: "walkie-" + state.myId + "-" + Math.random().toString(36).slice(2,8),
+    clean: true, reconnectPeriod: 3000, connectTimeout: 9000,
+    will: { topic: topic("presence/" + state.myId), payload: "", qos: 1, retain: true }
+  });
+  state.client = client;
+  clearTimeout(state.connectTimer);
+  state.connectTimer = setTimeout(function(){
+    if (!state.connected && !state.leaving && idx + 1 < BROKERS.length){
+      try{ client.end(true); }catch(e){}
+      connectBroker(idx + 1);
+    }
+  }, 10000);
+
+  client.on("connect", function(){
+    state.connected = true; state.everConnected = true;
+    clearTimeout(state.connectTimer);
+    setStatus("Conectado · " + broker.label, "on");
+    client.subscribe([topic("voice"), topic("live"), topic("presence/+")], { qos: 1 });
+    publishPresence(false);
+    clearInterval(state.heartbeat);
+    state.heartbeat = setInterval(function(){ publishPresence(false); prunePeople(); }, 20000);
+  });
+  client.on("reconnect", function(){ if (!state.leaving) setStatus("Reconectando · " + broker.label + "…", ""); });
+  client.on("close", function(){
+    state.connected = false;
+    if (!state.leaving) setStatus("Sin conexión · reintentando…", "off");
+  });
+  client.on("error", function(){ /* el cierre/reintento ya informa en pantalla */ });
+  client.on("message", onMessage);
+}
+function publish(kind, obj, opts){
+  if (!state.client || !state.connected) return false;
+  state.client.publish(topic(kind), JSON.stringify(obj), opts || { qos: 1 });
+  return true;
+}
+function publishPresence(clear){
+  if (!state.client) return;
+  var payload = clear ? "" : JSON.stringify({ id: state.myId, name: state.name, ts: Date.now() });
+  try{ state.client.publish(topic("presence/" + state.myId), payload, { qos: 1, retain: true }); }catch(e){}
+}
+function onMessage(t, payload){
+  var text = payload.toString();
+  if (t.indexOf("/presence/") !== -1){
+    var id = t.split("/presence/")[1];
+    if (!text){ delete state.people[id]; }
+    else {
+      try{ var p = JSON.parse(text); p.seenAt = Date.now(); state.people[p.id] = p; }catch(e){}
+    }
+    renderPeople(); return;
+  }
+  var msg; try{ msg = JSON.parse(text); }catch(e){ return; }
+  if (!msg || msg.from === state.myId) return;
+  if (t.slice(-5) === "/live"){
+    markSpeaking(msg.from, true);
+    if (msg.text) setScreen(msg.name + " está hablando", msg.text);
+    else setScreen(msg.name + " está hablando…", "…", { placeholder:true });
+    clearTimeout(state._speakT);
+    state._speakT = setTimeout(function(){ markSpeaking(msg.from, false); }, 4000);
+    return;
+  }
+  if (t.slice(-6) === "/voice" && msg.type === "voice"){
+    if (state.seen[msg.id]) return;
+    state.seen[msg.id] = true;
+    markSpeaking(msg.from, false);
+    addHistory(msg, false);
+    state.playQueue.push(msg);
+    pumpQueue();
+  }
+}
+function prunePeople(){
+  var now = Date.now(), changed = false;
+  Object.keys(state.people).forEach(function(id){
+    if (id !== state.myId && now - (state.people[id].seenAt||0) > 55000){ delete state.people[id]; changed = true; }
+  });
+  if (changed) renderPeople();
+}
+function renderPeople(){
+  var ids = Object.keys(state.people);
+  if (!state.people[state.myId]) ids.unshift(state.myId);
+  $("people").innerHTML = ids.map(function(id){
+    var p = state.people[id];
+    var name = id === state.myId ? state.name + " (tú)" : (p ? p.name : "…");
+    return '<span class="chip" data-id="' + esc(id) + '"><i></i>' + esc(name) + "</span>";
+  }).join("") || '<span class="chip"><i></i>' + esc(state.name) + " (tú)</span>";
+}
+function markSpeaking(id, on){
+  var chip = document.querySelector('.chip[data-id="' + id + '"]');
+  if (chip) chip.classList.toggle("speaking", !!on);
+}
+
+/* ---------------- Audio: captura ---------------- */
+function ensureAudioCtx(){
+  if (!state.audioCtx){
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) state.audioCtx = new AC();
+  }
+  if (state.audioCtx && state.audioCtx.state === "suspended") state.audioCtx.resume();
+  return state.audioCtx;
+}
+function ensureMic(){
+  if (state.micStream && state.micStream.active) return Promise.resolve(true);
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    toast("roomToast","Este navegador no deja usar el micrófono aquí. Abre la página desde su dirección https (GitHub Pages) en Safari o Chrome.");
+    return Promise.resolve(false);
+  }
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation:true, noiseSuppression:true, autoGainControl:true }
+  }).then(function(stream){
+    state.micStream = stream;
+    var ctx = ensureAudioCtx();
+    state.source = ctx.createMediaStreamSource(stream);
+    state.processor = ctx.createScriptProcessor(4096, 1, 1);
+    var mute = ctx.createGain(); mute.gain.value = 0;
+    state.processor.onaudioprocess = function(e){
+      if (!state.recording) return;
+      state.recChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    };
+    state.source.connect(state.processor);
+    state.processor.connect(mute); mute.connect(ctx.destination);
+    return true;
+  }).catch(function(){
+    toast("roomToast","No has dado permiso al micrófono. Actívalo en los ajustes del navegador para esta página y vuelve a intentarlo.");
+    return false;
+  });
+}
+function processRecording(){
+  var ctx = state.audioCtx, total = 0, i;
+  state.recChunks.forEach(function(c){ total += c.length; });
+  var raw = new Float32Array(total), off = 0;
+  state.recChunks.forEach(function(c){ raw.set(c, off); off += c.length; });
+  /* Filtro paso-alto suave (quita golpes y zumbidos graves) */
+  var hp = new Float32Array(total), prevIn = 0, prevOut = 0, a = 0.96;
+  for (i=0;i<total;i++){ var y = a*(prevOut + raw[i] - prevIn); hp[i] = y; prevIn = raw[i]; prevOut = y; }
+  /* Remuestreo a 16 kHz promediando (antialias sencillo) */
+  var ratio = ctx.sampleRate / SAMPLE_RATE;
+  var outLen = Math.floor(total / ratio);
+  var out = new Float32Array(outLen), peak = 0;
+  for (i=0;i<outLen;i++){
+    var start = Math.floor(i*ratio), end = Math.min(total, Math.floor((i+1)*ratio));
+    var sum = 0; for (var j=start;j<end;j++) sum += hp[j];
+    out[i] = sum / Math.max(1, end-start);
+    var abs = Math.abs(out[i]); if (abs > peak) peak = abs;
+  }
+  /* Normaliza el volumen para que se oiga parecido en todos los móviles */
+  if (peak > 0.02){
+    var gain = Math.min(4, 0.89 / peak);
+    for (i=0;i<outLen;i++) out[i] = Math.max(-1, Math.min(1, out[i]*gain));
+  }
+  return { samples: out, seconds: outLen / SAMPLE_RATE };
+}
+
+/* ---------------- Transcripción ---------------- */
+function startRecognition(){
+  state.finalText = ""; state.interimText = "";
+  if (!$("transcriptToggle").checked) return;
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return;
+  try{
+    var rec = new SR();
+    rec.lang = "es-ES"; rec.continuous = true; rec.interimResults = true;
+    rec.onresult = function(e){
+      var interim = "";
+      for (var i=e.resultIndex;i<e.results.length;i++){
+        if (e.results[i].isFinal) state.finalText += e.results[i][0].transcript;
+        else interim += e.results[i][0].transcript;
+      }
+      state.interimText = interim;
+      var text = (state.finalText + interim).trim();
+      if (text) setScreen("Tú · transcribiendo", text, { rec:true });
+      var now = Date.now();
+      if (now - state.lastLiveSent > 300){
+        state.lastLiveSent = now;
+        publish("live", { from:state.myId, name:state.name, text:text, ts:now }, { qos:0 });
+      }
+    };
+    rec.onerror = function(){};
+    rec.onend = function(){
+      if (state.recording && state.recognition === rec){
+        try{ rec.start(); }catch(e){}
+      }
+    };
+    state.recognition = rec;
+    rec.start();
+  }catch(e){ state.recognition = null; }
+}
+function stopRecognition(){
+  return new Promise(function(resolve){
+    var rec = state.recognition; state.recognition = null;
+    if (!rec) return resolve("");
+    var done = false;
+    var finish = function(){
+      if (done) return; done = true;
+      resolve((state.finalText + state.interimText).trim());
+    };
+    rec.onend = finish;
+    try{ rec.stop(); }catch(e){ finish(); }
+    setTimeout(finish, 700);
+  });
+}
+
+/* ---------------- Grabar y enviar ---------------- */
+function startRecording(){
+  if (state.recording) return;
+  ensureAudioCtx();
+  ensureMic().then(function(ok){
+    if (!ok || state.recording) return;
+    state.recording = true;
+    state.recChunks = [];
+    state.recId = state.myId + "-" + Date.now();
+    state.recStartedAt = Date.now();
+    var btn = $("ptt");
+    btn.classList.add("rec");
+    btn.innerHTML = "GRABANDO<small>suelta para enviar</small>";
+    setScreen("Tú · grabando", "Habla ahora…", { rec:true, placeholder:true });
+    publish("live", { from:state.myId, name:state.name, text:"", ts:Date.now() }, { qos:0 });
+    startRecognition();
+    vibrate(30);
+    clearInterval(state.recTimer);
+    state.recTimer = setInterval(function(){
+      var elapsed = (Date.now() - state.recStartedAt) / 1000;
+      $("recFill").style.width = Math.min(100, elapsed / MAX_SECONDS * 100) + "%";
+      if (elapsed >= MAX_SECONDS) stopRecording(false);
+    }, 100);
+  });
+}
+function stopRecording(discard){
+  if (!state.recording) return;
+  state.recording = false;
+  clearInterval(state.recTimer);
+  $("recFill").style.width = "0";
+  var btn = $("ptt");
+  btn.classList.remove("rec");
+  btn.innerHTML = "HABLAR<small>mantén pulsado</small>";
+  var elapsed = (Date.now() - state.recStartedAt) / 1000;
+  if (discard){ stopRecognition(); return; }
+  if (elapsed < 0.4){
+    stopRecognition();
+    setScreen("En espera", "Mantén pulsado el botón mientras hablas y suelta al terminar.", { placeholder:true });
+    return;
+  }
+  var processed = processRecording();
+  stopRecognition().then(function(transcript){
+    var bytes = adpcmEncode(processed.samples);
+    var msg = {
+      v:1, type:"voice", id:state.recId, from:state.myId, name:state.name,
+      ts:Date.now(), dur:Math.round(processed.seconds*10)/10,
+      rate:SAMPLE_RATE, count:processed.samples.length,
+      codec:"adpcm", data:bytesToB64(bytes), transcript:transcript || ""
+    };
+    if (!publish("voice", msg, { qos:1 })){
+      toast("roomToast","Sin conexión: el mensaje no se ha enviado. Espera a que ponga «Conectado» y repítelo.");
+      setScreen("No enviado", transcript || "Sin conexión en este momento.", { placeholder:!transcript });
+      return;
+    }
+    state.seen[msg.id] = true;
+    addHistory(msg, true);
+    setScreen("Tú · enviado", transcript || "Mensaje de voz enviado (" + msg.dur + " s).",
+      { placeholder:!transcript });
+    beep(660, 70, 0, 0.06); beep(990, 90, 0.09, 0.06); /* roger */
+    vibrate(20);
+    setTimeout(pumpQueue, 350);
+  });
+}
+function toggleRecording(){
+  if (state.recording) stopRecording(false); else startRecording();
+}
+
+/* ---------------- Reproducción ---------------- */
+function playMessage(msg, btn){
+  var ctx = ensureAudioCtx();
+  if (!ctx) return Promise.resolve();
+  return new Promise(function(resolve){
+    try{
+      var samples = adpcmDecode(b64ToBytes(msg.data), msg.count);
+      var buffer = ctx.createBuffer(1, samples.length, msg.rate || SAMPLE_RATE);
+      buffer.getChannelData(0).set(samples);
+      var src = ctx.createBufferSource(); src.buffer = buffer;
+      src.connect(ctx.destination);
+      if (btn) btn.classList.add("playing");
+      src.onended = function(){ if (btn) btn.classList.remove("playing"); resolve(); };
+      src.start();
+    }catch(e){ if (btn) btn.classList.remove("playing"); resolve(); }
+  });
+}
+function pumpQueue(){
+  if (state.playing || state.recording || !state.playQueue.length) return;
+  var msg = state.playQueue.shift();
+  state.playing = true;
+  setScreen(msg.name, msg.transcript || "Mensaje de voz (" + (msg.dur||"?") + " s).",
+    { placeholder:!msg.transcript });
+  beep(880, 90, 0, 0.1);
+  vibrate(60);
+  setTimeout(function(){
+    playMessage(msg).then(function(){
+      beep(660, 70, 0, 0.05); beep(990, 90, 0.09, 0.05);
+      state.playing = false;
+      pumpQueue();
+    });
+  }, 160);
+}
+
+/* ---------------- Historial ---------------- */
+function addHistory(msg, mine){
+  msg._mine = !!mine;
+  state.history.unshift(msg);
+  var box = $("history");
+  box.innerHTML = state.history.map(function(m, i){
+    var time = new Date(m.ts).toLocaleTimeString("es-ES", { hour:"2-digit", minute:"2-digit" });
+    var body = m.transcript
+      ? '<div class="body">' + esc(m.transcript) + "</div>"
+      : '<div class="body none">Mensaje de voz · ' + esc(m.dur) + " s</div>";
+    return '<div class="msg"><button class="play" type="button" data-i="' + i +
+      '" aria-label="Escuchar mensaje de ' + esc(m.name) + '">▶</button>' +
+      '<div><div class="meta"><b>' + esc(m._mine ? m.name + " (tú)" : m.name) +
+      "</b> · " + time + " · " + esc(m.dur) + " s</div>" + body + "</div></div>";
+  }).join("");
+  Array.prototype.forEach.call(box.querySelectorAll(".play"), function(btn){
+    btn.addEventListener("click", function(){
+      ensureAudioCtx();
+      playMessage(state.history[Number(btn.getAttribute("data-i"))], btn);
+    });
+  });
+}
+
+/* ---------------- Botón del auricular con cable ----------------
+   Se reproduce un silencio en bucle y se capturan las órdenes
+   play/pausa del botón del micro mediante Media Session.      */
+function silentWavUri(){
+  var rate = 8000, n = rate, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+  function str(off, s){ for (var i=0;i<s.length;i++) v.setUint8(off+i, s.charCodeAt(i)); }
+  str(0,"RIFF"); v.setUint32(4, 36+n, true); str(8,"WAVEfmt ");
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate,true);
+  v.setUint16(32,1,true); v.setUint16(34,8,true); str(36,"data"); v.setUint32(40,n,true);
+  for (var i=0;i<n;i++) v.setUint8(44+i, 128);
+  return URL.createObjectURL(new Blob([buf], { type:"audio/wav" }));
+}
+function setHeadset(on){
+  state.headsetOn = on;
+  var audio = $("silentLoop");
+  if (on){
+    if (!audio.src) audio.src = silentWavUri();
+    audio.play().catch(function(){});
+    if ("mediaSession" in navigator){
+      try{
+        navigator.mediaSession.metadata = new MediaMetadata({ title:"Walkie Intercom", artist:"Sala " + state.room });
+        ["play","pause","stop"].forEach(function(action){
+          navigator.mediaSession.setActionHandler(action, function(){
+            audio.play().catch(function(){});
+            toggleRecording();
+          });
+        });
+      }catch(e){}
+    }
+    toast("roomToast","Botón del auricular activado: una pulsación del botón del micro empieza a grabar y otra envía. Si tu iPhone no responde, usa el botón naranja de la pantalla.");
+  } else {
+    audio.pause();
+    if ("mediaSession" in navigator){
+      try{ ["play","pause","stop"].forEach(function(a){ navigator.mediaSession.setActionHandler(a, null); }); }catch(e){}
+    }
+    if (state.recording) stopRecording(false);
+  }
+}
+
+/* ---------------- Descarga para GitHub ---------------- */
+function downloadHtml(){
+  var blob = new Blob([PRISTINE_HTML], { type:"text/html;charset=utf-8" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "index.html";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+}
+
+/* ---------------- Eventos ---------------- */
+$("createBtn").addEventListener("click", function(){ enterRoom(makeCode()); });
+$("joinBtn").addEventListener("click", function(){
+  enterRoom($("codeInput").value.trim().toUpperCase());
+});
+$("codeInput").addEventListener("input", function(){
+  this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0,5);
+});
+$("codeInput").addEventListener("keydown", function(e){
+  if (e.key === "Enter") $("joinBtn").click();
+});
+$("nameInput").addEventListener("keydown", function(e){
+  if (e.key === "Enter") $("createBtn").click();
+});
+$("leaveBtn").addEventListener("click", leaveRoom);
+$("downloadBtn").addEventListener("click", downloadHtml);
+$("copyCodeBtn").addEventListener("click", function(){
+  var done = function(){ toast("roomToast","Código copiado: " + state.room + ". Pásalo a tu equipo por WhatsApp."); };
+  if (navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(state.room).then(done, done);
+  } else done();
+});
+$("headsetToggle").addEventListener("change", function(){ setHeadset(this.checked); });
+
+var ptt = $("ptt");
+ptt.addEventListener("pointerdown", function(e){
+  e.preventDefault();
+  try{ ptt.setPointerCapture(e.pointerId); }catch(err){}
+  startRecording();
+});
+["pointerup","pointercancel"].forEach(function(ev){
+  ptt.addEventListener(ev, function(e){ e.preventDefault(); stopRecording(false); });
+});
+ptt.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+document.addEventListener("keydown", function(e){
+  if (e.code === "Space" && !e.repeat && !$("roomView").classList.contains("hidden") &&
+      !/INPUT|TEXTAREA/.test(document.activeElement.tagName)){
+    e.preventDefault(); startRecording();
+  }
+});
+document.addEventListener("keyup", function(e){
+  if (e.code === "Space" && state.recording){ e.preventDefault(); stopRecording(false); }
+});
+window.addEventListener("beforeunload", function(){ publishPresence(true); });
+
+/* Código en la dirección: …/walkie/#sala=AB3K9 */
+(function(){
+  var m = /[#?&]sala=([A-Za-z0-9]{5})/.exec(location.hash + location.search);
+  if (m) $("codeInput").value = m[1].toUpperCase();
+})();
+</script>
+</body>
+</html>
