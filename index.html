@@ -240,7 +240,7 @@
       Quien tenga el código puede entrar y escuchar: úsalo con tu equipo y no digas datos sensibles.</p>
     <div class="mic-warn hidden" id="micWarn" role="alert"></div>
     <div class="toast" id="joinToast" role="alert"></div>
-    <p class="version">Versión 27/12/2026 · v4 micrófono (si no pone v4, es la versión antigua guardada)</p>
+    <p class="version">Versión 27/12/2026 · v5 micrófono (si no pone v5, es la versión antigua guardada: abre viewfx.github.io/Walkie/?v=5)</p>
   </section>
 
   <!-- ======== SALA ======== -->
@@ -287,7 +287,7 @@
     </div>
 
     <div class="toast" id="roomToast" role="alert"></div>
-    <p class="version">Versión 27/12/2026 · v4 micrófono</p>
+    <p class="version">Versión 27/12/2026 · v5 micrófono</p>
   </section>
 
   <div class="cols">
@@ -311,7 +311,9 @@
          no desde el archivo suelto ni desde el navegador interno de WhatsApp, Instagram u otra app:
          dentro de esas apps el micrófono puede estar bloqueado aunque la dirección sea https.
          Si ya lo tenías subido, sustituye el <code>index.html</code> del repositorio por este, espera un minuto
-         y cierra y vuelve a abrir la pestaña para que no cargue la versión guardada.</p>
+         y ábrelo la primera vez añadiendo <code>?v=5</code> al final de la dirección
+         (por ejemplo <code>viewfx.github.io/Walkie/?v=5</code>), para que Safari no cargue la versión
+         guardada. Comprueba que en la página pone «v5 micrófono».</p>
       <button class="btn" id="downloadBtn" type="button" style="width:100%">Descargar index.html para GitHub</button>
     </section>
   </div>
@@ -421,10 +423,13 @@ function showMicUnavailable(){
 }
 function micDiag(){
   var e = micEnv();
-  return "Diagnóstico: " + (e.ios ? "iPhone" : e.android ? "Android" : "otro") +
+  var session = "sin API";
+  try{ if (navigator.audioSession) session = navigator.audioSession.type || "?"; }catch(err){}
+  return "Diagnóstico v5: " + (e.ios ? "iPhone" : e.android ? "Android" : "otro") +
     (e.safari ? " Safari" : e.chromeIos ? " Chrome" : "") +
     " · " + e.protocol + " · contexto seguro: " + (e.secure ? "sí" : "no") +
     " · micrófono en el navegador: " + (e.hasModern ? "sí" : e.hasLegacy ? "antiguo" : "no") +
+    " · sesión de audio: " + session +
     " · dentro de una app: " + (e.inApp ? "sí" : "no") +
     " · enmarcada: " + (e.framed ? "sí" : "no");
 }
@@ -597,13 +602,33 @@ function keepAwake(on){
   }).catch(function(){});
 }
 function setAudioSession(type){
-  /* iPhone: «playback» suena por el altavoz aunque esté en silencio, pero es
-     una sesión SOLO de salida: mientras está puesta, Safari rechaza abrir
-     el micrófono con InvalidStateError («AudioSession category is not
-     compatible with audio capture»). Por eso «play-and-record» tiene que
-     ponerse ANTES de pedir el micrófono o arrancar la transcripción, no
-     después de conseguirlo: ese era el error de la v3. */
+  /* iPhone: «playback» es una sesión SOLO de salida y, mientras está
+     puesta, Safari rechaza abrir el micrófono con InvalidStateError
+     («AudioSession category is not compatible with audio capture»).
+     La v3 la ponía al entrar en la sala y la v4 intentaba cambiarla a
+     «play-and-record» justo antes de pedir el micrófono, pero el rechazo
+     seguía saliendo en un iPhone real. La v5 no pone «playback» NUNCA:
+     deja la sesión en «auto», como en la versión en la que el micrófono
+     sí funcionaba, y es iOS quien elige grabar-y-reproducir al capturar
+     y reproducción al sonar un mensaje (el <audio> suena por el altavoz
+     aunque el móvil esté en silencio). «auto» es además el valor que
+     libera cualquier modo anterior. */
   try{ if (navigator.audioSession) navigator.audioSession.type = type; }catch(e){}
+}
+/* Antes de pedir el micrófono, parar cualquier sonido de cebado que siga
+   sonando en el reproductor: en iPhone un <audio> en marcha puede dejar la
+   sesión en modo reproducción y provocar el mismo InvalidStateError. No se
+   toca un mensaje que esté sonando de verdad (eso lo gestiona la cola) ni
+   el silencio en bucle del botón del auricular si está activado. */
+function stopPrimingAudio(){
+  var player = $("player");
+  if (player && !player.paused && !state.playing && !state.currentPlay){
+    try{ player.pause(); }catch(e){}
+  }
+  var loop = $("silentLoop");
+  if (loop && !loop.paused && !state.headsetOn){
+    try{ loop.pause(); }catch(e){}
+  }
 }
 function showSoundBlocked(blocked){
   state.soundBlocked = blocked;
@@ -814,10 +839,9 @@ function ensureAudioCtx(){
   if (!state.audioCtx){
     var AC = window.AudioContext || window.webkitAudioContext;
     if (AC){
-      /* Con el micrófono abierto, grabando o transcribiendo, la sesión debe
-         ser play-and-record; poner «playback» encima corta la captura. */
-      setAudioSession(state.micStream || state.recording || state.wantRecord ||
-        state.recogSession ? "play-and-record" : "playback");
+      /* Nunca «playback»: ver setAudioSession. En «auto» iOS elige el modo
+         según se capture o se reproduzca. */
+      setAudioSession("auto");
       state.audioCtx = new AC();
       state.audioCtx.onstatechange = function(){
         if (state.audioCtx.state === "running") pumpQueue();
@@ -831,17 +855,27 @@ function ensureAudioCtx(){
 }
 /* Pide el micrófono por el camino moderno y, si el navegador es antiguo,
    por el antiguo. Si las opciones de limpieza de ruido dan error en algún
-   móvil, se reintenta pidiendo el micrófono a secas. */
+   móvil, se reintenta pidiendo el micrófono a secas. Y si el iPhone
+   devuelve InvalidStateError (su sesión de audio aún estaba en modo
+   reproducción o cambiando de modo), se libera la sesión a «auto», se para
+   el sonido de cebado y se reintenta con esperas crecientes, sin que el
+   usuario tenga que tocar nada más. */
 function requestMicStream(){
-  /* ANTES de pedir el micrófono, siempre: si la sesión de audio del iPhone
-     quedó en «playback» (al entrar en la sala o al reproducir un mensaje),
-     Safari rechaza la captura con InvalidStateError sin ni siquiera
-     preguntar el permiso. Ponerlo después de conseguir el micrófono, como
-     hacía la v3, llega tarde: la petición ya ha sido rechazada. */
-  setAudioSession("play-and-record");
   var detailed = { audio: { echoCancellation:true, noiseSuppression:true, autoGainControl:true } };
   if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia){
-    return navigator.mediaDevices.getUserMedia(detailed).catch(function(err){
+    var attempt = function(constraints){
+      /* ANTES de pedir el micrófono, siempre: liberar la sesión a «auto»
+         (nunca dejarla en «playback») y parar el cebado del reproductor.
+         Hacerlo después de conseguir el micrófono llega tarde: Safari ya
+         ha rechazado la petición con InvalidStateError. */
+      stopPrimingAudio();
+      setAudioSession("auto");
+      return navigator.mediaDevices.getUserMedia(constraints);
+    };
+    var wait = function(ms){
+      return new Promise(function(resolve){ setTimeout(resolve, ms); });
+    };
+    return attempt(detailed).catch(function(err){
       var name = err && err.name;
       /* Permiso denegado o sin micrófono: reintentar no ayuda. Cualquier
          otro fallo puede venir de las opciones de limpieza: a secas. */
@@ -849,23 +883,24 @@ function requestMicStream(){
           name === "NotFoundError" || name === "DevicesNotFoundError"){
         throw err;
       }
-      setAudioSession("play-and-record");
-      return navigator.mediaDevices.getUserMedia({ audio:true }).catch(function(err2){
+      return attempt({ audio:true }).catch(function(err2){
         if (!err2 || err2.name !== "InvalidStateError") throw err2;
-        /* InvalidStateError en iPhone: la sesión de audio aún estaba
-           cambiando de modo. Se espera un poco, se vuelve a poner
-           play-and-record y se reintenta una vez, sin molestar al usuario. */
-        return new Promise(function(resolve){ setTimeout(resolve, 400); })
-          .then(function(){
-            setAudioSession("play-and-record");
-            return navigator.mediaDevices.getUserMedia({ audio:true });
+        return wait(600).then(function(){
+          return attempt({ audio:true });
+        }).catch(function(err3){
+          if (!err3 || err3.name !== "InvalidStateError") throw err3;
+          return wait(1400).then(function(){
+            return attempt({ audio:true });
           });
+        });
       });
     });
   }
   var legacy = navigator.getUserMedia || navigator.webkitGetUserMedia ||
     navigator.mozGetUserMedia || navigator.msGetUserMedia;
   if (legacy){
+    stopPrimingAudio();
+    setAudioSession("auto");
     return new Promise(function(resolve, reject){
       legacy.call(navigator, detailed, resolve, function(){
         legacy.call(navigator, { audio:true }, resolve, reject);
@@ -907,9 +942,11 @@ function micErrorMessage(err){
   if (name === "NotFoundError" || name === "DevicesNotFoundError")
     return "No se encuentra micrófono. Si llevas auriculares, comprueba que están bien conectados o prueba sin ellos." + tail;
   if (name === "InvalidStateError")
-    return "El móvil tenía el audio en modo reproducción y ha rechazado abrir el micrófono. " +
-      "Toca «Reintentar micrófono»; si vuelve a salir, cierra la pestaña y abre " +
-      "viewfx.github.io/Walkie otra vez en " + (env.ios ? "Safari" : "Chrome") + "." + tail;
+    return "El iPhone ha rechazado abrir el micrófono incluso tras reintentarlo solo varias veces. " +
+      "Comprueba que abajo pone «v5 micrófono» (si pone otra versión, Safari está mostrando la " +
+      "guardada: abre viewfx.github.io/Walkie/?v=5). Si ya es la v5, cierra la pestaña, vuelve a " +
+      "abrir viewfx.github.io/Walkie/?v=5 en " + (env.ios ? "Safari" : "Chrome") +
+      ", entra en la sala y toca «Activar micrófono» sin tocar HABLAR antes." + tail;
   if (name === "NotReadableError" || name === "AbortError" || name === "TrackStartError")
     return "El micrófono está ocupado por otra app o una llamada. Ciérrala y vuelve a tocar «Activar micrófono»." + tail;
   return "No se ha podido abrir el micrófono. Cierra y vuelve a abrir la página en " +
@@ -1008,7 +1045,7 @@ function ensureMic(opts){
     state.micReady = true;
     hideMicWarn();
     setMicBtn(true);
-    setAudioSession("play-and-record"); /* ya con el micro abierto */
+    setAudioSession("auto"); /* micrófono abierto: iOS ya está en grabar-y-reproducir */
     var ctx = ensureAudioCtx();
     if (!ctx) throw new Error("Sin AudioContext");
     state.source = ctx.createMediaStreamSource(stream);
@@ -1091,11 +1128,11 @@ function releaseMic(){
   }
   if (state.source){ try{ state.source.disconnect(); }catch(e){} state.source = null; }
   if (state.processor){ try{ state.processor.disconnect(); }catch(e){} state.processor = null; }
-  /* Altavoz otra vez, y suena aunque esté en silencio. Nunca mientras se
-     graba o se transcribe: «playback» cortaría la captura. Y al volver a
-     pedir el micrófono, requestMicStream pone play-and-record antes. */
+  /* Sesión liberada a «auto»: el siguiente mensaje sonará por el altavoz
+     y, al volver a pedir el micrófono, iOS podrá abrirlo sin el rechazo
+     InvalidStateError que provoca dejarla en «playback». */
   if (!state.recording && !state.wantRecord && !state.recogSession)
-    setAudioSession("playback");
+    setAudioSession("auto");
 }
 /* Volver a dejar el micrófono listo tras reproducir un mensaje recibido,
    sin pedir nada ni tocar la pantalla: el permiso ya está dado. */
@@ -1246,9 +1283,10 @@ function launchRecognition(session){
     rec.onresult = function(e){ handleRecogResult(session, e); };
     rec.onerror = function(e){ handleRecogError(session, e); };
     rec.onend = function(){ handleRecogEnd(session); };
-    /* La transcripción también captura audio: con la sesión en «playback»
-       el iPhone la deja muda o la rechaza. Play-and-record antes de start. */
-    setAudioSession("play-and-record");
+    /* La transcripción también captura audio: sesión liberada a «auto»
+       antes de start, nunca en «playback» (ver setAudioSession). */
+    stopPrimingAudio();
+    setAudioSession("auto");
     rec.start();
   }catch(err){
     handleRecogError(session, { error:"start-failed" });
