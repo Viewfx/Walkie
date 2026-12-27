@@ -108,6 +108,15 @@
   .screen .txt{ font-size:clamp(26px,6.4vw,38px); font-weight:700; line-height:1.22; color:#fff;
     overflow-wrap:break-word; }
   .screen .txt.placeholder{ color:#5d6d79; font-weight:500; font-size:clamp(20px,5vw,26px); }
+  .screen .txt.live{ color:var(--amber); }
+  .sr-status{ display:flex; align-items:center; gap:8px; margin:12px 2px 0;
+    color:var(--panel-muted); font-size:14px; line-height:1.45; }
+  .sr-status .dot{ width:9px; height:9px; }
+  .sr-status b{ color:var(--panel-ink); }
+  #micBtn, #trBtn{ width:100%; margin-top:14px; }
+  .trbar{ height:8px; border-radius:99px; background:#26313b; margin-top:10px; overflow:hidden; display:none; }
+  .trbar.show{ display:block; }
+  .trbar i{ display:block; height:100%; width:0; background:var(--teal); border-radius:99px; transition:width .3s; }
 
   .ptt-zone{ display:flex; flex-direction:column; align-items:center; padding:20px 0 8px; }
   #ptt{
@@ -130,7 +139,6 @@
   .ptt-hint{ color:var(--panel-muted); font-size:14px; margin:12px 0 0; text-align:center; line-height:1.5; }
 
   .toggles{ display:grid; gap:10px; margin:20px 0 4px; }
-  @media (min-width:640px){ .toggles{ grid-template-columns:1fr 1fr; } }
   .toggle{
     display:flex; align-items:center; gap:12px; background:#1c262f; border:1px solid #2e3b47;
     border-radius:14px; padding:13px 15px; cursor:pointer; min-height:56px;
@@ -146,7 +154,6 @@
   .toast.show{ display:block; }
 
   .cols{ display:grid; gap:18px; margin-top:18px; }
-  @media (min-width:980px){ .cols{ grid-template-columns:1.15fr .85fr; align-items:start; } }
   .card{ background:var(--card); border:1px solid var(--line); border-radius:20px; padding:20px; }
   .card h2{ margin:0 0 6px; font-size:21px; font-weight:900; }
   .card p{ color:var(--muted); line-height:1.55; margin:0 0 12px; font-size:15px; }
@@ -161,8 +168,8 @@
   .play.playing{ background:var(--ok); }
   .msg .meta{ font-size:13px; color:var(--muted); font-family:"IBM Plex Mono",monospace; }
   .msg .meta b{ color:var(--ink); font-family:"Archivo",sans-serif; font-size:15px; }
-  .msg .body{ font-size:16px; line-height:1.45; margin-top:3px; overflow-wrap:break-word; }
-  .msg .body.none{ color:var(--muted); font-style:italic; }
+  .msg .body{ font-size:16px; line-height:1.45; margin-top:3px; color:var(--muted); }
+  .msg .body.transcript{ font-size:18px; font-weight:700; color:var(--ink); overflow-wrap:break-word; }
   .hidden{ display:none !important; }
   @media (prefers-reduced-motion: reduce){
     *{ animation:none !important; transition:none !important; }
@@ -176,7 +183,7 @@
   <section class="device" id="joinView" aria-label="Entrar en una sala">
     <div class="antenna"><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span> Intercom · iPhone y Android</div>
     <h1>Walkie <span class="o">Intercom</span></h1>
-    <p class="sub">Crea una sala, pasa el código a tu equipo y a hablar: mantén pulsado, habla y suelta. Sin instalar nada.</p>
+    <p class="sub">Crea una sala, pasa el código a tu equipo y a hablar: mantén pulsado, habla y suelta. Cada mensaje se transcribe en español en letra grande. Sin instalar nada.</p>
 
     <label class="field"><span>Tu nombre</span>
       <input type="text" id="nameInput" autocomplete="name" maxlength="24" placeholder="Ej.: Sergio" />
@@ -192,8 +199,9 @@
     </label>
     <button class="btn ghost" id="joinBtn" style="width:100%">Entrar en la sala</button>
 
-    <p class="note">La voz viaja por un <strong>servicio público gratuito</strong> (MQTT), porque GitHub Pages no tiene servidor.
-      Quien tenga el código puede entrar y escuchar: úsalo con tu equipo y no digas datos sensibles.</p>
+    <p class="note">La voz y su transcripción viajan por un <strong>servicio público gratuito</strong> (MQTT), porque GitHub Pages no tiene servidor.
+      Quien tenga el código puede entrar y escuchar: úsalo con tu equipo y no digas datos sensibles.
+      La transcripción se hace dentro de cada móvil, igual en iPhone y Android; la primera vez descarga el modelo en español (40 MB) y queda guardado.</p>
     <div class="toast" id="joinToast" role="alert"></div>
   </section>
 
@@ -216,17 +224,21 @@
       <div class="who" id="screenWho">En espera</div>
       <div class="txt placeholder" id="screenTxt">Mantén pulsado el botón naranja y habla. Lo que digan los demás sonará solo y se leerá aquí en grande.</div>
     </div>
+    <p class="sr-status"><span class="dot" id="srDot"></span><span id="srStatus"><b>Transcripción automática:</b> preparando…</span></p>
+    <div class="trbar" id="trBar" aria-hidden="true"><i id="trFill"></i></div>
+    <button class="btn ghost hidden" id="trBtn" type="button">Descargar transcripción (40 MB)</button>
+    <button class="btn ghost" id="micBtn" type="button">Activar micrófono</button>
 
     <div class="ptt-zone">
       <button id="ptt" type="button" aria-label="Mantener pulsado para hablar">HABLAR<small>mantén pulsado</small></button>
       <div class="recbar" aria-hidden="true"><i id="recFill"></i></div>
-      <p class="ptt-hint">Máximo 20 segundos por mensaje. Al soltar, suena en el móvil de los demás.</p>
+      <p class="ptt-hint">Máximo 20 segundos por mensaje. Al soltar, suena solo en el móvil de los demás.</p>
     </div>
 
     <div class="toggles">
       <label class="toggle">
-        <input type="checkbox" id="transcriptToggle" checked />
-        <span><b>Transcripción en texto grande</b><span>Tu voz se escribe en español en directo, en tu pantalla y en la de los demás.</span></span>
+        <input type="checkbox" id="srToggle" checked />
+        <span><b>Transcripción automática en español</b><span>El texto aparece en grande mientras hablas y viaja con tu voz. Funciona igual en iPhone y en Android: el reconocimiento se hace dentro del móvil, sin depender del sistema ni de un servicio externo. La primera vez descarga el modelo en español (40 MB) y queda guardado en el móvil.</span></span>
       </label>
       <label class="toggle">
         <input type="checkbox" id="headsetToggle" />
@@ -240,22 +252,8 @@
   <div class="cols">
     <section class="card hidden" id="historyCard" aria-label="Historial de mensajes">
       <h2>Mensajes</h2>
-      <p>Toca ▶ para volver a escuchar cualquier mensaje.</p>
+      <p>Toca ▶ para volver a escuchar cualquier mensaje. Debajo de cada uno queda su transcripción.</p>
       <div id="history"><p class="hist-empty">Todavía no hay mensajes en esta sala.</p></div>
-    </section>
-
-    <section class="card" aria-label="Subirlo a GitHub Pages">
-      <h2>Subirlo a GitHub Pages</h2>
-      <p>Esta página es un único archivo HTML, sin servidor propio: la voz pasa por el servicio público MQTT.
-         Descárgalo y súbelo tal cual.</p>
-      <ol>
-        <li>Pulsa <b>«Descargar index.html»</b>.</li>
-        <li>En GitHub crea un repositorio (por ejemplo <code>walkie</code>) y sube el archivo con <b>Add file → Upload files</b>. Tiene que llamarse <code>index.html</code>.</li>
-        <li>Ve a <b>Settings → Pages</b>, elige la rama <code>main</code> y guarda.</li>
-        <li>En un minuto tendrás tu dirección <code>tuusuario.github.io/walkie</code>. Compártela por WhatsApp y que cada uno entre con el código de sala.</li>
-      </ol>
-      <p>Importante: ábrelo desde esa dirección <code>https</code>, no desde el archivo suelto, o el navegador no dejará usar el micrófono.</p>
-      <button class="btn" id="downloadBtn" type="button" style="width:100%">Descargar index.html para GitHub</button>
     </section>
   </div>
 </main>
@@ -269,9 +267,13 @@
    Transporte: MQTT sobre WebSocket en un broker público gratuito.
    Audio: ADPCM 16 kHz propio (sin códecs del navegador), para que
    un mensaje grabado en Android suene igual en iPhone y al revés.
+   Transcripción: Vosk en español (WebAssembly) dentro del propio
+   navegador, el mismo sistema en iPhone y Android, sin usar el
+   reconocimiento del sistema operativo. El texto en directo viaja
+   por MQTT mientras se habla y el final como actualización del
+   mismo mensaje, sin retrasar la voz. Si un mensaje llega sin
+   texto, este móvil lo transcribe al recibirlo.
    ============================================================ */
-var PRISTINE_HTML = "<!doctype html>\n" + document.documentElement.outerHTML;
-
 var $ = function(id){ return document.getElementById(id); };
 var MAX_SECONDS = 20;
 var SAMPLE_RATE = 16000;
@@ -280,16 +282,28 @@ var BROKERS = [
   { label:"Servidor B", url:"wss://broker.hivemq.com:8884/mqtt" }
 ];
 var TOPIC_ROOT = "walkie-intercom-sergio/v1/";
+/* Motor de transcripción: vosk-browser (Kaldi en WebAssembly) con el
+   modelo pequeño de español de Alpha Cephei, fijado por revisión. */
+var VOSK_LIB_URL = "https://unpkg.com/vosk-browser@0.0.8/dist/vosk.js";
+var VOSK_MODEL_URL = "https://huggingface.co/Andesprit/vosk-small/resolve/4d38d0a236510fb9877d125f2d79e7e6d8edd4a5/vosk-model-small-es-0.42.tar.gz";
+var VOSK_CACHE = "walkie-vosk-es-0.42-v1";
+var VOSK_MODEL_BYTES = 39748934;
 
 var state = {
   client:null, brokerIdx:0, connected:false, everConnected:false,
   room:"", name:"", myId:"u" + Math.random().toString(36).slice(2,10),
-  people:{}, seen:{}, history:[], playQueue:[], playing:false,
+  people:{}, speaking:{}, seen:{}, history:[], playQueue:[], playing:false,
   micStream:null, audioCtx:null, source:null, processor:null, analyser:null,
   recording:false, recChunks:[], recStartedAt:0, recTimer:null, recId:"",
-  recognition:null, finalText:"", interimText:"", lastLiveSent:0,
-  headsetOn:false, connectTimer:null, heartbeat:null, leaving:false
+  headsetOn:false, connectTimer:null, heartbeat:null, leaving:false,
+  wantRec:false, tailTimer:null, micPromise:null, current:null, wakeLock:null,
+  micEverGranted:false, audioSessionType:"", lastShownId:"",
+  pendingTexts:{}, liveSess:null, lastLiveText:"", lastLiveAt:0,
+  tr:{ status:"idle", progress:0, model:null, loadPromise:null,
+       queue:[], active:null, timer:null }
 };
+var IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 /* ---------------- Códec ADPCM (IMA) ---------------- */
 /*CODEC-START*/
@@ -361,11 +375,45 @@ function setScreen(who, text, opts){
   var w = $("screenWho"), t = $("screenTxt");
   w.textContent = who; w.className = "who" + (opts.rec ? " rec" : "");
   t.textContent = text;
-  t.className = "txt" + (opts.placeholder ? " placeholder" : "");
+  t.className = "txt" + (opts.placeholder ? " placeholder" : "") + (opts.live ? " live" : "");
 }
 function setStatus(txt, cls){
   $("statusTxt").textContent = txt;
   $("statusDot").className = "dot" + (cls ? " " + cls : "");
+}
+function setSrStatus(html, cls){
+  var el = $("srStatus"); if (el) el.innerHTML = html;
+  var dot = $("srDot"); if (dot) dot.className = "dot" + (cls ? " " + cls : "");
+}
+function srEnabled(){ var t = $("srToggle"); return !t || t.checked; }
+function refreshSrStatus(){
+  var tr = state.tr, bar = $("trBar"), fill = $("trFill"), trBtn = $("trBtn");
+  if (bar) bar.classList.toggle("show", srEnabled() && tr.status === "loading");
+  if (fill) fill.style.width = Math.min(100, tr.progress) + "%";
+  if (!srEnabled()){
+    setSrStatus("<b>Transcripción automática:</b> desactivada. La voz se envía igual, sin texto.", "off");
+    if (trBtn) trBtn.classList.add("hidden");
+  } else if (tr.status === "loading"){
+    setSrStatus(tr.progress >= 100
+      ? "<b>Transcripción automática:</b> preparando el modelo en español… La voz ya funciona mientras tanto."
+      : "<b>Transcripción automática:</b> descargando el modelo en español… " +
+        Math.round(tr.progress) + " % (solo la primera vez, 40 MB; queda guardado en el móvil). " +
+        "La voz ya funciona mientras tanto.", "");
+    if (trBtn) trBtn.classList.add("hidden");
+  } else if (tr.status === "ready"){
+    setSrStatus("<b>Transcripción automática:</b> lista en español, igual en iPhone y Android. " +
+      (state.micEverGranted ? "Mantén pulsado HABLAR y habla." : "Activa el micrófono una vez para hablar."), "on");
+    if (trBtn) trBtn.classList.add("hidden");
+  } else if (tr.status === "error"){
+    setSrStatus("<b>Transcripción automática:</b> no se ha podido descargar el modelo. " +
+      "La voz funciona igual; reinténtalo con buena conexión.", "off");
+    if (trBtn){ trBtn.textContent = "Reintentar descarga de la transcripción"; trBtn.classList.remove("hidden"); }
+  } else {
+    setSrStatus("<b>Transcripción automática:</b> se prepara al entrar en la sala.", "");
+    if (trBtn){ trBtn.textContent = "Descargar transcripción (40 MB)"; trBtn.classList.remove("hidden"); }
+  }
+  var btn = $("micBtn");
+  if (btn) btn.classList.toggle("hidden", state.micEverGranted);
 }
 function beep(freq, ms, when, vol){
   if (!state.audioCtx) return;
@@ -379,6 +427,19 @@ function beep(freq, ms, when, vol){
   o.start(t0); o.stop(t0 + ms/1000 + 0.05);
 }
 function vibrate(p){ try{ if (navigator.vibrate) navigator.vibrate(p); }catch(e){} }
+
+/* La pantalla no se apaga en la sala: con el móvil bloqueado no puede sonar nada */
+function keepAwake(on){
+  if (!on){
+    if (state.wakeLock){ state.wakeLock.release().catch(function(){}); state.wakeLock = null; }
+    return;
+  }
+  if (!navigator.wakeLock || document.visibilityState !== "visible") return;
+  if (state.wakeLock && !state.wakeLock.released) return;
+  navigator.wakeLock.request("screen").then(function(lock){
+    if (state.leaving) lock.release().catch(function(){}); else state.wakeLock = lock;
+  }).catch(function(){});
+}
 
 /* ---------------- Sala: entrar / salir ---------------- */
 function makeCode(){
@@ -396,17 +457,24 @@ function enterRoom(code){
   $("roomView").classList.remove("hidden");
   $("historyCard").classList.remove("hidden");
   renderPeople();
+  refreshSrStatus();
+  if (srEnabled()) loadTranscriber(); /* descarga en segundo plano, sin bloquear el micrófono */
   ensureAudioCtx(); /* gesto del usuario: desbloquea el sonido en iPhone */
+  keepAwake(true);
   connectBroker(0);
   window.scrollTo(0,0);
 }
 function leaveRoom(){
   state.leaving = true;
+  abortLiveTranscription();
+  clearTrQueue();
   if (state.recording) stopRecording(true);
   publishPresence(true);
   clearInterval(state.heartbeat);
   if (state.client){ try{ state.client.end(true); }catch(e){} state.client = null; }
   state.connected = false; state.people = {}; state.playQueue = [];
+  if (state.current) state.current.stop();
+  keepAwake(false);
   setHeadset(false); $("headsetToggle").checked = false;
   $("roomView").classList.add("hidden");
   $("historyCard").classList.add("hidden");
@@ -443,7 +511,7 @@ function connectBroker(idx){
     state.connected = true; state.everConnected = true;
     clearTimeout(state.connectTimer);
     setStatus("Conectado · " + broker.label, "on");
-    client.subscribe([topic("voice"), topic("live"), topic("presence/+")], { qos: 1 });
+    client.subscribe([topic("voice"), topic("live"), topic("text"), topic("presence/+")], { qos: 1 });
     publishPresence(false);
     clearInterval(state.heartbeat);
     state.heartbeat = setInterval(function(){ publishPresence(false); prunePeople(); }, 20000);
@@ -480,17 +548,38 @@ function onMessage(t, payload){
   if (!msg || msg.from === state.myId) return;
   if (t.slice(-5) === "/live"){
     markSpeaking(msg.from, true);
-    if (msg.text) setScreen(msg.name + " está hablando", msg.text);
-    else setScreen(msg.name + " está hablando…", "…", { placeholder:true });
+    var talking = msg.name + " está hablando…";
+    var liveText = String(msg.text || "").trim();
+    if (!state.playing && !state.recording){
+      if (liveText) setScreen(msg.name + " · hablando", liveText, { live:true });
+      else setScreen(talking, "…", { placeholder:true });
+    }
     clearTimeout(state._speakT);
-    state._speakT = setTimeout(function(){ markSpeaking(msg.from, false); }, 4000);
+    state._speakT = setTimeout(function(){ /* soltó sin enviar nada */
+      markSpeaking(msg.from, false);
+      var who = $("screenWho").textContent;
+      if (who === talking || who === msg.name + " · hablando")
+        setScreen("En espera", "Mantén pulsado el botón naranja y habla.", { placeholder:true });
+    }, 6000);
+    return;
+  }
+  if (t.slice(-5) === "/text" && msg.type === "transcript"){
+    applyTranscript(msg.id, msg.text, msg.name);
     return;
   }
   if (t.slice(-6) === "/voice" && msg.type === "voice"){
     if (state.seen[msg.id]) return;
     state.seen[msg.id] = true;
     markSpeaking(msg.from, false);
+    clearTimeout(state._speakT);
+    if (!msg.text && state.pendingTexts[msg.id]) msg.text = state.pendingTexts[msg.id];
+    delete state.pendingTexts[msg.id];
     addHistory(msg, false);
+    if (!msg.text && srEnabled()){
+      /* Si quien habla no ha podido transcribir, lo hace este móvil.
+         Se espera unos segundos por si el texto viene de camino. */
+      try{ queueTranscription(msg, adpcmDecode(b64ToBytes(msg.data), msg.count), 3500); }catch(e){}
+    }
     state.playQueue.push(msg);
     pumpQueue();
   }
@@ -508,47 +597,143 @@ function renderPeople(){
   $("people").innerHTML = ids.map(function(id){
     var p = state.people[id];
     var name = id === state.myId ? state.name + " (tú)" : (p ? p.name : "…");
-    return '<span class="chip" data-id="' + esc(id) + '"><i></i>' + esc(name) + "</span>";
+    return '<span class="chip' + (state.speaking[id] ? " speaking" : "") + '" data-id="' + esc(id) + '"><i></i>' + esc(name) + "</span>";
   }).join("") || '<span class="chip"><i></i>' + esc(state.name) + " (tú)</span>";
 }
 function markSpeaking(id, on){
+  state.speaking[id] = !!on;
   var chip = document.querySelector('.chip[data-id="' + id + '"]');
   if (chip) chip.classList.toggle("speaking", !!on);
 }
 
 /* ---------------- Audio: captura ---------------- */
+function setAudioSession(type){
+  /* iPhone: "playback" suena por el altavoz aunque esté en silencio, pero
+     pedir el micrófono con la sesión en "playback" da InvalidStateError.
+     Regla: nunca "playback" antes de tener permiso de micrófono, ni
+     mientras se graba o se transcribe. */
+  if (state.audioSessionType === type) return;
+  try{
+    if (navigator.audioSession){ navigator.audioSession.type = type; state.audioSessionType = type; }
+  }catch(e){}
+}
+function updateAudioSession(){
+  var needMic = !state.micEverGranted || state.recording || state.wantRec;
+  setAudioSession(needMic ? "play-and-record" : "playback");
+}
 function ensureAudioCtx(){
   if (!state.audioCtx){
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) state.audioCtx = new AC();
+    if (AC){
+      updateAudioSession();
+      state.audioCtx = new AC();
+      state.audioCtx.onstatechange = function(){ if (state.audioCtx.state === "running") pumpQueue(); };
+    }
   }
-  if (state.audioCtx && state.audioCtx.state === "suspended") state.audioCtx.resume();
+  /* iPhone usa además el estado "interrupted" (llamada, pantalla bloqueada…) */
+  if (state.audioCtx && state.audioCtx.state !== "running") state.audioCtx.resume().catch(function(){});
   return state.audioCtx;
 }
+function audioReady(){ /* true si el sonido puede salir ya; false si el móvil lo tiene bloqueado */
+  var ctx = ensureAudioCtx();
+  if (!ctx) return Promise.resolve(false);
+  if (ctx.state === "running") return Promise.resolve(true);
+  return new Promise(function(resolve){
+    var end = function(){ resolve(ctx.state === "running"); };
+    ctx.resume().then(end, end);
+    setTimeout(end, 800);
+  });
+}
+function micErrorMessage(err){
+  var name = err && err.name ? err.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError"){
+    if (IS_IOS) return "El iPhone ha bloqueado el micrófono. Si tienes el Modo de aislamiento activo, bloquea el micrófono en las webs: excluye esta página o desactívalo. Si no, permite el micrófono para esta web en Safari y toca «Activar micrófono».";
+    return "No has dado permiso al micrófono. Actívalo en los ajustes del navegador para esta página y toca «Activar micrófono».";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError")
+    return "No se encuentra micrófono en este dispositivo.";
+  if (name === "NotReadableError" || name === "TrackStartError")
+    return "Otra aplicación está usando el micrófono. Ciérrala y toca «Activar micrófono».";
+  if (name === "InvalidStateError")
+    return "El micrófono no se ha podido abrir en este intento. Toca «Activar micrófono»; si sigue igual, cierra la pestaña, vuelve a abrir la página en " + (IS_IOS ? "Safari" : "Chrome") + " y actívalo ahí.";
+  return "No se ha podido abrir el micrófono" + (name ? " (" + name + ")" : "") + ". Toca «Activar micrófono» para reintentarlo.";
+}
+function resetMic(){
+  try{ if (state.source) state.source.disconnect(); }catch(e){}
+  try{ if (state.processor){ state.processor.onaudioprocess = null; state.processor.disconnect(); } }catch(e){}
+  state.source = null; state.processor = null;
+  if (state.micStream){
+    state.micStream.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} });
+    state.micStream = null;
+  }
+}
+function requestMicOnce(){
+  setAudioSession("play-and-record"); /* nunca "playback" antes de pedir el micro */
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation:true, noiseSuppression:true, autoGainControl:true }
+  });
+}
 function ensureMic(){
-  if (state.micStream && state.micStream.active) return Promise.resolve(true);
+  if (state.micStream && state.micStream.active &&
+      state.micStream.getAudioTracks().some(function(t){ return t.readyState === "live"; }))
+    return Promise.resolve(true);
+  if (state.micPromise) return state.micPromise;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
     toast("roomToast","Este navegador no deja usar el micrófono aquí. Abre la página desde su dirección https (GitHub Pages) en Safari o Chrome.");
     return Promise.resolve(false);
   }
-  return navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation:true, noiseSuppression:true, autoGainControl:true }
-  }).then(function(stream){
+  resetMic();
+  var attempt = function(retried){
+    return requestMicOnce().catch(function(err){
+      /* InvalidStateError en iPhone: suele ser la sesión de audio o un
+         intento anterior a medias. Se limpia todo y se reintenta una vez. */
+      if (!retried && err && (err.name === "InvalidStateError" || err.name === "NotReadableError")){
+        resetMic();
+        return new Promise(function(r){ setTimeout(r, 400); }).then(function(){ return attempt(true); });
+      }
+      throw err;
+    });
+  };
+  state.micPromise = attempt(false).then(function(stream){
     state.micStream = stream;
+    state.micEverGranted = true;
     var ctx = ensureAudioCtx();
     state.source = ctx.createMediaStreamSource(stream);
     state.processor = ctx.createScriptProcessor(4096, 1, 1);
     var mute = ctx.createGain(); mute.gain.value = 0;
     state.processor.onaudioprocess = function(e){
       if (!state.recording) return;
-      state.recChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      var chunk = new Float32Array(e.inputBuffer.getChannelData(0));
+      state.recChunks.push(chunk);
+      feedLiveTranscription(chunk); /* texto en directo mientras se habla */
     };
     state.source.connect(state.processor);
     state.processor.connect(mute); mute.connect(ctx.destination);
+    refreshSrStatus();
     return true;
-  }).catch(function(){
-    toast("roomToast","No has dado permiso al micrófono. Actívalo en los ajustes del navegador para esta página y vuelve a intentarlo.");
+  }).catch(function(err){
+    /* Sin permiso no se pasa a "playback": el próximo intento también
+       tiene que pedir el micro desde "play-and-record". */
+    setAudioSession("play-and-record");
+    toast("roomToast", micErrorMessage(err));
+    refreshSrStatus();
     return false;
+  }).then(function(ok){ state.micPromise = null; return ok; });
+  return state.micPromise;
+}
+function activateMic(){ /* botón «Activar micrófono» */
+  updateAudioSession();
+  ensureAudioCtx();
+  ensureMic().then(function(ok){
+    if (!ok) return;
+    updateAudioSession();
+    refreshSrStatus();
+    if (!state.playing && !state.recording)
+      setScreen("Micrófono listo", srEnabled() && state.tr.status === "ready"
+        ? "Transcripción en español lista. Mantén pulsado HABLAR y habla."
+        : srEnabled() && state.tr.status === "loading"
+          ? "La transcripción se está descargando; la voz ya funciona. Mantén pulsado HABLAR y habla."
+          : "Mantén pulsado HABLAR y habla.", { placeholder:true });
   });
 }
 function processRecording(){
@@ -556,17 +741,26 @@ function processRecording(){
   state.recChunks.forEach(function(c){ total += c.length; });
   var raw = new Float32Array(total), off = 0;
   state.recChunks.forEach(function(c){ raw.set(c, off); off += c.length; });
-  /* Filtro paso-alto suave (quita golpes y zumbidos graves) */
-  var hp = new Float32Array(total), prevIn = 0, prevOut = 0, a = 0.96;
+  /* Paso-alto a 80 Hz: quita golpes y zumbidos sin adelgazar la voz */
+  var hp = new Float32Array(total), prevIn = 0, prevOut = 0, a = 1 / (1 + 2*Math.PI*80/ctx.sampleRate);
   for (i=0;i<total;i++){ var y = a*(prevOut + raw[i] - prevIn); hp[i] = y; prevIn = raw[i]; prevOut = y; }
-  /* Remuestreo a 16 kHz promediando (antialias sencillo) */
+  /* Remuestreo a 16 kHz con filtro sinc: conserva mejor las consonantes */
   var ratio = ctx.sampleRate / SAMPLE_RATE;
   var outLen = Math.floor(total / ratio);
   var out = new Float32Array(outLen), peak = 0;
+  var cut = Math.min(1, 1/ratio) * 0.94, half = Math.ceil(12 * Math.max(1, ratio)), RES = 256;
+  var kernel = new Float32Array(half*RES + 1);
+  for (i=0;i<kernel.length;i++){
+    var x = i/RES, p = Math.PI*x*cut;
+    kernel[i] = (i ? Math.sin(p)/p : 1) * (0.5 + 0.5*Math.cos(Math.PI*x/half));
+  }
   for (i=0;i<outLen;i++){
-    var start = Math.floor(i*ratio), end = Math.min(total, Math.floor((i+1)*ratio));
-    var sum = 0; for (var j=start;j<end;j++) sum += hp[j];
-    out[i] = sum / Math.max(1, end-start);
+    var c = i*ratio, end = Math.min(total-1, Math.floor(c+half)), sum = 0, weight = 0;
+    for (var j=Math.max(0, Math.ceil(c-half)); j<=end; j++){
+      var k = kernel[Math.round(Math.abs(j-c)*RES)];
+      sum += hp[j]*k; weight += k;
+    }
+    out[i] = sum / weight;
     var abs = Math.abs(out[i]); if (abs > peak) peak = abs;
   }
   /* Normaliza el volumen para que se oiga parecido en todos los móviles */
@@ -574,180 +768,550 @@ function processRecording(){
     var gain = Math.min(4, 0.89 / peak);
     for (i=0;i<outLen;i++) out[i] = Math.max(-1, Math.min(1, out[i]*gain));
   }
-  return { samples: out, seconds: outLen / SAMPLE_RATE };
+  return { samples: out, seconds: outLen / SAMPLE_RATE, peak: peak };
 }
 
-/* ---------------- Transcripción ---------------- */
-function startRecognition(){
-  state.finalText = ""; state.interimText = "";
-  if (!$("transcriptToggle").checked) return;
-  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return;
-  try{
-    var rec = new SR();
-    rec.lang = "es-ES"; rec.continuous = true; rec.interimResults = true;
-    rec.onresult = function(e){
-      var interim = "";
-      for (var i=e.resultIndex;i<e.results.length;i++){
-        if (e.results[i].isFinal) state.finalText += e.results[i][0].transcript;
-        else interim += e.results[i][0].transcript;
-      }
-      state.interimText = interim;
-      var text = (state.finalText + interim).trim();
-      if (text) setScreen("Tú · transcribiendo", text, { rec:true });
-      var now = Date.now();
-      if (now - state.lastLiveSent > 300){
-        state.lastLiveSent = now;
-        publish("live", { from:state.myId, name:state.name, text:text, ts:now }, { qos:0 });
-      }
-    };
-    rec.onerror = function(){};
-    rec.onend = function(){
-      if (state.recording && state.recognition === rec){
-        try{ rec.start(); }catch(e){}
-      }
-    };
-    state.recognition = rec;
-    rec.start();
-  }catch(e){ state.recognition = null; }
+/* ---------------- Transcripción automática (Vosk, español) ----------------
+   El mismo motor en iPhone y Android: Kaldi en WebAssembly dentro del
+   navegador, sin reconocimiento del sistema operativo ni servidor.
+   Probado con frases en español (voz sintética y humana, con el códec
+   del Walkie y con ruido): texto en directo palabra a palabra y final
+   correcto en la práctica totalidad de las palabras.
+   - Al hablar: el micro alimenta el reconocedor y el texto parcial se
+     ve en grande y viaja en directo a la sala; al soltar, el texto
+     final viaja como actualización del mismo mensaje.
+   - Si el modelo aún no está listo, el mensaje grabado se transcribe
+     justo después de enviarse y el texto llega como actualización.
+   - Si un mensaje llega sin texto, este móvil lo transcribe. */
+function cleanText(s){ return String(s||"").replace(/\s+/g, " ").trim(); }
+function joinText(a, b){
+  a = cleanText(a); b = cleanText(b);
+  if (!a) return b;
+  if (!b) return a;
+  return a + " " + b;
 }
-function stopRecognition(){
-  return new Promise(function(resolve){
-    var rec = state.recognition; state.recognition = null;
-    if (!rec) return resolve("");
-    var done = false;
-    var finish = function(){
-      if (done) return; done = true;
-      resolve((state.finalText + state.interimText).trim());
-    };
-    rec.onend = finish;
-    try{ rec.stop(); }catch(e){ finish(); }
-    setTimeout(finish, 700);
+function prettifyText(s){
+  s = cleanText(s);
+  if (!s) return "";
+  s = s.charAt(0).toUpperCase() + s.slice(1);
+  if (!/[.!?…]$/.test(s)) s += ".";
+  return s;
+}
+function sessText(sess){
+  if (!sess) return "";
+  return prettifyText(joinText(sess.finals.join(" "), sess.partial));
+}
+
+/* ----- Carga del motor y del modelo (una sola vez por móvil) ----- */
+function withTimeout(promise, ms){
+  return Promise.race([promise, new Promise(function(resolve, reject){
+    setTimeout(function(){ reject(new Error("timeout")); }, ms);
+  })]);
+}
+function loadVoskLib(){
+  if (window.Vosk) return Promise.resolve(true);
+  return withTimeout(new Promise(function(resolve, reject){
+    var script = document.createElement("script");
+    script.src = VOSK_LIB_URL;
+    script.onload = function(){ window.Vosk ? resolve(true) : reject(new Error("vosk")); };
+    script.onerror = function(){ reject(new Error("vosk-lib")); };
+    document.head.appendChild(script);
+  }), 30000);
+}
+function readModelWithProgress(res){
+  if (!res.body || !res.body.getReader) return res.blob();
+  var reader = res.body.getReader(), chunks = [], received = 0;
+  var total = Number(res.headers.get("content-length")) || VOSK_MODEL_BYTES;
+  function step(){
+    return reader.read().then(function(r){
+      if (r.done) return new Blob(chunks, { type:"application/gzip" });
+      chunks.push(r.value); received += r.value.length;
+      var pct = Math.min(99, Math.round(received / total * 100));
+      if (pct !== state.tr.progress){ state.tr.progress = pct; refreshSrStatus(); }
+      return step();
+    });
+  }
+  return step();
+}
+function modelUrlForWorker(){
+  /* Primero la copia guardada en el móvil; si no está, se descarga con
+     progreso y se guarda para las próximas veces. Si algo de esto
+     falla, el worker lo intenta directamente desde la dirección. */
+  var openCache = window.caches
+    ? caches.open(VOSK_CACHE).catch(function(){ return null; })
+    : Promise.resolve(null);
+  return openCache.then(function(cache){
+    var hit = cache ? cache.match(VOSK_MODEL_URL).catch(function(){ return null; })
+                    : Promise.resolve(null);
+    return hit.then(function(cached){
+      if (cached) return cached.blob();
+      return fetch(VOSK_MODEL_URL).then(function(res){
+        if (!res.ok) throw new Error("modelo " + res.status);
+        if (cache){
+          try{ cache.put(VOSK_MODEL_URL, res.clone()).catch(function(){}); }catch(e){}
+        }
+        return readModelWithProgress(res);
+      });
+    });
+  }).then(function(blob){
+    return URL.createObjectURL(blob);
+  }).catch(function(){
+    return VOSK_MODEL_URL;
   });
+}
+function loadTranscriber(){
+  var tr = state.tr;
+  if (tr.status === "ready") return Promise.resolve(true);
+  if (tr.loadPromise) return tr.loadPromise;
+  if (!window.WebAssembly || !window.Worker){
+    tr.status = "error"; refreshSrStatus();
+    return Promise.resolve(false);
+  }
+  tr.status = "loading"; tr.progress = 0; refreshSrStatus();
+  tr.loadPromise = loadVoskLib().then(modelUrlForWorker).then(function(url){
+    tr.progress = 100; refreshSrStatus();
+    return withTimeout(Vosk.createModel(url), 60000).catch(function(err){
+      if (url === VOSK_MODEL_URL) throw err;
+      return withTimeout(Vosk.createModel(VOSK_MODEL_URL), 60000); /* segundo intento, directo */
+    });
+  }).then(function(model){
+    try{ model.setLogLevel(-2); }catch(e){}
+    tr.model = model; tr.status = "ready"; tr.loadPromise = null;
+    refreshSrStatus(); pumpTrQueue();
+    return true;
+  }).catch(function(){
+    tr.status = "error"; tr.loadPromise = null;
+    refreshSrStatus();
+    return false;
+  });
+  return tr.loadPromise;
+}
+
+/* ----- Reconocedor: sesiones en directo y trabajos grabados ----- */
+function attachRecognizer(sess, sampleRate, live){
+  var rec = new state.tr.model.KaldiRecognizer(sampleRate);
+  sess.rec = rec;
+  rec.on("result", function(m){
+    if (sess.done) return;
+    var t = m && m.result ? cleanText(m.result.text) : "";
+    if (t) sess.finals.push(t);
+    sess.partial = "";
+    onSessText(sess, live);
+    if (sess.finalRequested) scheduleSessDone(sess);
+  });
+  rec.on("partialresult", function(m){
+    if (sess.done) return;
+    sess.partial = m && m.result ? cleanText(m.result.partial) : "";
+    onSessText(sess, live);
+  });
+}
+function scheduleSessDone(sess){
+  /* No basta un silencio breve entre resultados: con el worker ocupado
+     puede llegar un resultado parcial y el resto un segundo después.
+     Se espera además un mínimo proporcional a la duración del audio. */
+  clearTimeout(sess._doneTimer);
+  var delay = sess._quietMs || 700;
+  if (sess._minDoneAt) delay = Math.max(delay, sess._minDoneAt - Date.now());
+  sess._doneTimer = setTimeout(function(){
+    if (sess._complete) sess._complete();
+  }, delay);
+}
+function removeSessRec(sess){
+  if (sess && sess.rec){ try{ sess.rec.remove(); }catch(e){} sess.rec = null; }
+}
+function onSessText(sess, live){
+  var text = sessText(sess);
+  if (!text) return;
+  if (live && state.recording && sess.id === state.recId){
+    setScreen("Tú · grabando", text, { rec:true, live:true });
+    publishLiveThrottled(text);
+  } else if (sess.voiceSent){
+    publishTranscriptUpdate(sess);
+  }
+}
+function publishTranscriptUpdate(sess){
+  var text = sessText(sess);
+  if (!text || text === sess.sentText) return;
+  sess.sentText = text;
+  publish("text", { type:"transcript", id:sess.id, from:state.myId,
+    name:state.name, text:text, ts:Date.now() }, { qos:1 });
+  applyTranscript(sess.id, text, state.name);
+}
+function startLiveTranscription(recId){
+  var sess = { id:recId, rec:null, finals:[], partial:"",
+    sentText:"", voiceSent:false, done:false, finalRequested:false };
+  state.liveSess = sess;
+  if (srEnabled() && state.tr.status === "ready"){
+    try{ attachRecognizer(sess, state.audioCtx ? state.audioCtx.sampleRate : 48000, true); }
+    catch(e){ sess.rec = null; }
+  }
+  return sess;
+}
+function feedLiveTranscription(chunk){
+  var sess = state.liveSess;
+  if (!sess || !sess.rec || sess.done || !state.recording) return;
+  try{ sess.rec.acceptWaveformFloat(chunk, state.audioCtx.sampleRate); }catch(e){}
+}
+function abortLiveTranscription(){
+  var sess = state.liveSess;
+  if (sess){
+    sess.done = true;
+    clearTimeout(sess._doneTimer); clearTimeout(sess._hardTimer);
+    removeSessRec(sess);
+  }
+  state.liveSess = null;
+}
+function finishLiveTranscription(sess, msg, samples){
+  if (!sess || !sess.rec){ queueTranscription(msg, samples, 0); return; }
+  sess._quietMs = 2500; /* margen para que el worker entregue el texto final */
+  sess._minDoneAt = Date.now() + 1500;
+  sess.finalRequested = true;
+  sess._complete = function(){
+    if (sess.completed) return;
+    sess.completed = true;
+    clearTimeout(sess._doneTimer); clearTimeout(sess._hardTimer);
+    publishTranscriptUpdate(sess);
+    sess.done = true;
+    removeSessRec(sess);
+    if (state.liveSess === sess) state.liveSess = null;
+    if (!sessText(sess)) queueTranscription(msg, samples, 0);
+  };
+  try{ sess.rec.retrieveFinalResult(); }catch(e){}
+  scheduleSessDone(sess);
+  sess._hardTimer = setTimeout(sess._complete, 10000);
+}
+
+/* ----- Transcribir un mensaje ya grabado (16 kHz) ----- */
+function transcribeSamples(samples){
+  return new Promise(function(resolve){
+    if (state.tr.status !== "ready"){ resolve(""); return; }
+    var sess = { id:"", rec:null, finals:[], partial:"",
+      sentText:"", voiceSent:false, done:false, finalRequested:false, _quietMs:700 };
+    try{ attachRecognizer(sess, SAMPLE_RATE, false); }
+    catch(e){ resolve(""); return; }
+    var finished = false;
+    sess._complete = function(){
+      if (finished) return;
+      finished = true;
+      clearTimeout(sess._doneTimer); clearTimeout(sess._hardTimer);
+      var text = sessText(sess);
+      sess.done = true;
+      removeSessRec(sess);
+      resolve(text);
+    };
+    sess._minDoneAt = Date.now() + samples.length / 16 * 1.2 + 1000;
+    sess._hardTimer = setTimeout(sess._complete, Math.max(12000, samples.length / 16 * 3 + 4000));
+    var i = 0, CH = 4000;
+    (function feed(){
+      if (finished) return;
+      var end = Math.min(samples.length, i + CH);
+      try{ sess.rec.acceptWaveformFloat(samples.slice(i, end), SAMPLE_RATE); }
+      catch(e){ sess._complete(); return; }
+      i = end;
+      if (i < samples.length) setTimeout(feed, 0);
+      else{
+        sess.finalRequested = true;
+        try{ sess.rec.retrieveFinalResult(); }catch(e){}
+        scheduleSessDone(sess);
+      }
+    })();
+  });
+}
+function queueTranscription(msg, samples, delayMs){
+  if (!msg || msg.text || !srEnabled() || !samples || !samples.length) return;
+  var tr = state.tr;
+  var already = (tr.active && tr.active.msg.id === msg.id) ||
+    tr.queue.some(function(q){ return q.msg.id === msg.id; });
+  if (already) return;
+  msg._trPending = true;
+  renderHistory();
+  tr.queue.push({ msg:msg, samples:samples, readyAt:Date.now() + (delayMs || 0) });
+  while (tr.queue.length > 6){
+    var dropped = tr.queue.shift();
+    dropped.msg._trPending = false;
+  }
+  if (tr.status !== "ready") loadTranscriber();
+  pumpTrQueue();
+}
+function pumpTrQueue(){
+  var tr = state.tr;
+  if (tr.active || tr.status !== "ready") return;
+  var job = tr.queue[0];
+  if (!job) return;
+  var wait = job.readyAt - Date.now();
+  if (wait > 0){
+    clearTimeout(tr.timer);
+    tr.timer = setTimeout(pumpTrQueue, wait);
+    return;
+  }
+  tr.queue.shift();
+  if (job.msg.text || !srEnabled()){
+    job.msg._trPending = false;
+    renderHistory();
+    pumpTrQueue();
+    return;
+  }
+  tr.active = job;
+  transcribeSamples(job.samples).then(function(text){
+    tr.active = null;
+    job.msg._trPending = false;
+    if (text){
+      applyTranscript(job.msg.id, text, job.msg.name);
+      if (job.msg._mine){
+        publish("text", { type:"transcript", id:job.msg.id, from:state.myId,
+          name:state.name, text:text, ts:Date.now() }, { qos:1 });
+      }
+    } else renderHistory();
+    pumpTrQueue();
+  });
+}
+function clearTrQueue(){
+  clearTimeout(state.tr.timer);
+  state.tr.queue.forEach(function(q){ q.msg._trPending = false; });
+  state.tr.queue = [];
+}
+function publishLiveThrottled(text){
+  var now = Date.now();
+  if (text === state.lastLiveText) return;
+  if (now - state.lastLiveAt < 350) return;
+  state.lastLiveText = text; state.lastLiveAt = now;
+  publishLive(text);
+}
+function applyTranscript(id, text, name){
+  text = cleanText(text);
+  if (!id || !text) return;
+  var msg = null;
+  for (var i = 0; i < state.history.length; i++){
+    if (state.history[i].id === id){ msg = state.history[i]; break; }
+  }
+  if (!msg){ state.pendingTexts[id] = text; return; }
+  msg._trPending = false;
+  if (msg.text !== text){ msg.text = text; renderHistory(); }
+  var playingThis = state.current && state.current.msg && state.current.msg.id === id;
+  if (state.lastShownId === id || playingThis)
+    setScreen(msg._mine ? "Tú · enviado" : (name || msg.name), text);
 }
 
 /* ---------------- Grabar y enviar ---------------- */
+function publishLive(text){
+  publish("live", { from:state.myId, name:state.name, text:text || "", ts:Date.now() }, { qos:0 });
+}
 function startRecording(){
-  if (state.recording) return;
+  if (state.recording || state.wantRec) return;
+  state.wantRec = true;
+  state.recId = state.myId + "-" + Date.now();
+  state.lastLiveText = ""; state.lastLiveAt = 0;
+  updateAudioSession(); /* play-and-record antes de pedir el micro */
   ensureAudioCtx();
   ensureMic().then(function(ok){
-    if (!ok || state.recording) return;
+    var want = state.wantRec; state.wantRec = false;
+    if (!ok || state.recording){ updateAudioSession(); return; }
+    if (!want){ /* soltó antes de tiempo, p. ej. para aceptar el permiso del micro */
+      updateAudioSession(); refreshSrStatus();
+      if (!state.playing) setScreen("Micrófono listo", "Mantén pulsado el botón mientras hablas y suelta al terminar.", { placeholder:true });
+      return;
+    }
     state.recording = true;
+    startLiveTranscription(state.recId); /* texto en directo si el modelo está listo */
     state.recChunks = [];
-    state.recId = state.myId + "-" + Date.now();
     state.recStartedAt = Date.now();
     var btn = $("ptt");
     btn.classList.add("rec");
     btn.innerHTML = "GRABANDO<small>suelta para enviar</small>";
     setScreen("Tú · grabando", "Habla ahora…", { rec:true, placeholder:true });
-    publish("live", { from:state.myId, name:state.name, text:"", ts:Date.now() }, { qos:0 });
-    startRecognition();
+    publishLive();
+    var liveAt = Date.now();
     vibrate(30);
     clearInterval(state.recTimer);
     state.recTimer = setInterval(function(){
       var elapsed = (Date.now() - state.recStartedAt) / 1000;
       $("recFill").style.width = Math.min(100, elapsed / MAX_SECONDS * 100) + "%";
+      if (Date.now() - liveAt > 2500){ /* sigue hablando */
+        liveAt = Date.now();
+        publishLive(sessText(state.liveSess));
+      }
       if (elapsed >= MAX_SECONDS) stopRecording(false);
     }, 100);
   });
 }
 function stopRecording(discard){
-  if (!state.recording) return;
-  state.recording = false;
+  state.wantRec = false;
+  if (!state.recording || (state.tailTimer && !discard)) return;
+  var elapsed = (Date.now() - state.recStartedAt) / 1000;
   clearInterval(state.recTimer);
   $("recFill").style.width = "0";
   var btn = $("ptt");
   btn.classList.remove("rec");
   btn.innerHTML = "HABLAR<small>mantén pulsado</small>";
-  var elapsed = (Date.now() - state.recStartedAt) / 1000;
-  if (discard){ stopRecognition(); return; }
+  clearTimeout(state.tailTimer); state.tailTimer = null;
+  if (discard || elapsed < 0.4) return endRecording(discard, elapsed);
+  /* Se suele soltar mientras suena la última sílaba: graba un pelín más */
+  state.tailTimer = setTimeout(function(){ state.tailTimer = null; endRecording(false, elapsed); }, 300);
+}
+function endRecording(discard, elapsed){
+  state.recording = false;
+  var sess = state.liveSess;
+  if (discard){ abortLiveTranscription(); updateAudioSession(); return; }
   if (elapsed < 0.4){
-    stopRecognition();
+    abortLiveTranscription(); updateAudioSession();
     setScreen("En espera", "Mantén pulsado el botón mientras hablas y suelta al terminar.", { placeholder:true });
+    pumpQueue();
     return;
   }
   var processed = processRecording();
-  stopRecognition().then(function(transcript){
-    var bytes = adpcmEncode(processed.samples);
-    var msg = {
-      v:1, type:"voice", id:state.recId, from:state.myId, name:state.name,
-      ts:Date.now(), dur:Math.round(processed.seconds*10)/10,
-      rate:SAMPLE_RATE, count:processed.samples.length,
-      codec:"adpcm", data:bytesToB64(bytes), transcript:transcript || ""
-    };
-    if (!publish("voice", msg, { qos:1 })){
-      toast("roomToast","Sin conexión: el mensaje no se ha enviado. Espera a que ponga «Conectado» y repítelo.");
-      setScreen("No enviado", transcript || "Sin conexión en este momento.", { placeholder:!transcript });
-      return;
-    }
-    state.seen[msg.id] = true;
-    addHistory(msg, true);
-    setScreen("Tú · enviado", transcript || "Mensaje de voz enviado (" + msg.dur + " s).",
-      { placeholder:!transcript });
-    beep(660, 70, 0, 0.06); beep(990, 90, 0.09, 0.06); /* roger */
-    vibrate(20);
-    setTimeout(pumpQueue, 350);
-  });
+  if (processed.peak < 0.003){ /* grabación muda */
+    abortLiveTranscription(); updateAudioSession();
+    setScreen("No se ha oído nada", "Acércate al micrófono y repítelo.", { placeholder:true });
+    pumpQueue();
+    return;
+  }
+  var msg = {
+    v:1, type:"voice", id:state.recId, from:state.myId, name:state.name,
+    ts:Date.now(), dur:Math.round(processed.seconds*10)/10,
+    rate:SAMPLE_RATE, count:processed.samples.length,
+    codec:"adpcm", data:bytesToB64(adpcmEncode(processed.samples)),
+    text:srEnabled() ? sessText(sess) : ""
+  };
+  if (!publish("voice", msg, { qos:1 })){
+    abortLiveTranscription(); updateAudioSession();
+    toast("roomToast","Sin conexión: el mensaje no se ha enviado. Espera a que ponga «Conectado» y repítelo.");
+    setScreen("No enviado", "Sin conexión en este momento.", { placeholder:true });
+    pumpQueue();
+    return;
+  }
+  if (sess){ sess.voiceSent = true; sess.sentText = msg.text; }
+  state.seen[msg.id] = true;
+  addHistory(msg, true);
+  showMessage(msg, "Tú · enviado");
+  /* La voz ya ha salido; el texto final llega como actualización. Si
+     el modelo no estaba listo, el mensaje se transcribe ahora. */
+  if (srEnabled()) finishLiveTranscription(sess, msg, processed.samples);
+  else abortLiveTranscription();
+  beep(660, 70, 0, 0.06); beep(990, 90, 0.09, 0.06); /* roger */
+  vibrate(20);
+  setTimeout(pumpQueue, 350);
 }
 function toggleRecording(){
   if (state.recording) stopRecording(false); else startRecording();
 }
 
 /* ---------------- Reproducción ---------------- */
-function playMessage(msg, btn){
-  var ctx = ensureAudioCtx();
-  if (!ctx) return Promise.resolve();
+function showMessage(msg, who){
+  state.lastShownId = msg.id;
+  var label = who || msg.name + (msg._mine ? " (tú)" : "");
+  if (msg.text) setScreen(label, msg.text);
+  else setScreen(label, "Mensaje de voz (" + (msg.dur||"?") + " s)" +
+    (srEnabled() ? ". Transcribiendo…" : "."), { placeholder:true });
+}
+/* Devuelve "ok", "error" (mensaje dañado) o "blocked" (el móvil ha cortado el sonido) */
+function playMessage(msg){
   return new Promise(function(resolve){
+    var ctx = state.audioCtx, src, timer;
+    var finish = function(result){
+      if (!src) return resolve(result);
+      clearInterval(timer);
+      src.onended = null;
+      try{ src.stop(); }catch(e){}
+      src = null; state.current = null;
+      markPlaying();
+      resolve(result);
+    };
     try{
       var samples = adpcmDecode(b64ToBytes(msg.data), msg.count);
       var buffer = ctx.createBuffer(1, samples.length, msg.rate || SAMPLE_RATE);
       buffer.getChannelData(0).set(samples);
-      var src = ctx.createBufferSource(); src.buffer = buffer;
+      src = ctx.createBufferSource(); src.buffer = buffer;
       src.connect(ctx.destination);
-      if (btn) btn.classList.add("playing");
-      src.onended = function(){ if (btn) btn.classList.remove("playing"); resolve(); };
+      src.onended = function(){ finish("ok"); };
       src.start();
-    }catch(e){ if (btn) btn.classList.remove("playing"); resolve(); }
+    }catch(e){ return finish("error"); }
+    state.current = { msg:msg, stop:function(){ finish("ok"); } };
+    markPlaying();
+    /* Vigila que el reloj del audio no se quede parado */
+    var last = ctx.currentTime, movedAt = Date.now();
+    timer = setInterval(function(){
+      var now = ctx.currentTime;
+      if (now !== last){ last = now; movedAt = Date.now(); }
+      else if (Date.now() - movedAt > 1500) finish("blocked");
+    }, 100);
   });
 }
 function pumpQueue(){
   if (state.playing || state.recording || !state.playQueue.length) return;
-  var msg = state.playQueue.shift();
+  playNow(state.playQueue.shift(), true);
+}
+function playNow(msg, auto){
   state.playing = true;
-  setScreen(msg.name, msg.transcript || "Mensaje de voz (" + (msg.dur||"?") + " s).",
-    { placeholder:!msg.transcript });
-  beep(880, 90, 0, 0.1);
-  vibrate(60);
+  var release = function(){ state.playing = false; pumpQueue(); };
+  var retryLater = function(){ /* no se pierde: vuelve a la cola hasta que haya sonido */
+    state.playing = false;
+    if (state.leaving) return;
+    if (auto) state.playQueue.unshift(msg);
+    if (state.recording) return;
+    showMessage(msg, "Toca la pantalla para oír a " + msg.name);
+  };
+  updateAudioSession(); /* altavoz solo con el micro ya permitido y sin grabar */
+  audioReady().then(function(ok){
+    if (state.leaving) return release();
+    if (!ok || (auto && state.recording)) return retryLater();
+    showMessage(msg);
+    if (auto){ beep(880, 90, 0, 0.1); vibrate(60); }
+    setTimeout(function(){
+      if (state.leaving) return release();
+      playMessage(msg).then(function(result){
+        if (result === "blocked") return retryLater();
+        if (auto && result === "ok"){ beep(660, 70, 0, 0.05); beep(990, 90, 0.09, 0.05); }
+        release();
+      });
+    }, auto ? 160 : 0);
+  });
+}
+function replay(msg){ /* botón ▶ del historial */
+  var again = state.current && state.current.msg === msg;
+  if (state.current) state.current.stop();
+  if (again) return; /* segundo toque: parar */
   setTimeout(function(){
-    playMessage(msg).then(function(){
-      beep(660, 70, 0, 0.05); beep(990, 90, 0.09, 0.05);
-      state.playing = false;
-      pumpQueue();
-    });
-  }, 160);
+    if (state.playing) state.playQueue.unshift(msg); else playNow(msg, false);
+  }, 0);
+}
+function wakeAudio(){ /* cualquier toque, o volver a la página, reactiva el sonido */
+  if (!state.room || state.leaving) return;
+  keepAwake(true);
+  audioReady().then(function(ok){ if (ok) pumpQueue(); });
 }
 
 /* ---------------- Historial ---------------- */
 function addHistory(msg, mine){
   msg._mine = !!mine;
   state.history.unshift(msg);
+  renderHistory();
+}
+function markPlaying(){
+  Array.prototype.forEach.call(document.querySelectorAll("#history .play"), function(btn){
+    var on = !!state.current && state.current.msg === state.history[Number(btn.getAttribute("data-i"))];
+    btn.classList.toggle("playing", on);
+    btn.textContent = on ? "■" : "▶";
+  });
+}
+function renderHistory(){
   var box = $("history");
   box.innerHTML = state.history.map(function(m, i){
     var time = new Date(m.ts).toLocaleTimeString("es-ES", { hour:"2-digit", minute:"2-digit" });
-    var body = m.transcript
-      ? '<div class="body">' + esc(m.transcript) + "</div>"
-      : '<div class="body none">Mensaje de voz · ' + esc(m.dur) + " s</div>";
     return '<div class="msg"><button class="play" type="button" data-i="' + i +
       '" aria-label="Escuchar mensaje de ' + esc(m.name) + '">▶</button>' +
       '<div><div class="meta"><b>' + esc(m._mine ? m.name + " (tú)" : m.name) +
-      "</b> · " + time + " · " + esc(m.dur) + " s</div>" + body + "</div></div>";
+      "</b> · " + time + " · " + esc(m.dur) + ' s</div>' +
+      (m.text ? '<div class="body transcript">' + esc(m.text) + "</div>"
+              : '<div class="body">' + (m._trPending ? "Transcribiendo…" : "Mensaje de voz, sin transcripción") + "</div>") +
+      "</div></div>";
   }).join("");
   Array.prototype.forEach.call(box.querySelectorAll(".play"), function(btn){
     btn.addEventListener("click", function(){
       ensureAudioCtx();
-      playMessage(state.history[Number(btn.getAttribute("data-i"))], btn);
+      replay(state.history[Number(btn.getAttribute("data-i"))]);
     });
   });
+  markPlaying();
 }
 
 /* ---------------- Botón del auricular con cable ----------------
@@ -790,16 +1354,6 @@ function setHeadset(on){
   }
 }
 
-/* ---------------- Descarga para GitHub ---------------- */
-function downloadHtml(){
-  var blob = new Blob([PRISTINE_HTML], { type:"text/html;charset=utf-8" });
-  var a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "index.html";
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
-}
-
 /* ---------------- Eventos ---------------- */
 $("createBtn").addEventListener("click", function(){ enterRoom(makeCode()); });
 $("joinBtn").addEventListener("click", function(){
@@ -815,7 +1369,6 @@ $("nameInput").addEventListener("keydown", function(e){
   if (e.key === "Enter") $("createBtn").click();
 });
 $("leaveBtn").addEventListener("click", leaveRoom);
-$("downloadBtn").addEventListener("click", downloadHtml);
 $("copyCodeBtn").addEventListener("click", function(){
   var done = function(){ toast("roomToast","Código copiado: " + state.room + ". Pásalo a tu equipo por WhatsApp."); };
   if (navigator.clipboard && navigator.clipboard.writeText){
@@ -823,6 +1376,15 @@ $("copyCodeBtn").addEventListener("click", function(){
   } else done();
 });
 $("headsetToggle").addEventListener("change", function(){ setHeadset(this.checked); });
+$("micBtn").addEventListener("click", activateMic);
+$("trBtn").addEventListener("click", function(){ loadTranscriber(); });
+$("srToggle").addEventListener("change", function(){
+  if (this.checked) loadTranscriber();
+  else { abortLiveTranscription(); clearTrQueue(); }
+  refreshSrStatus();
+});
+["pointerup","touchend","keydown"].forEach(function(ev){ document.addEventListener(ev, wakeAudio, true); });
+document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "visible") wakeAudio(); });
 
 var ptt = $("ptt");
 ptt.addEventListener("pointerdown", function(e){
@@ -841,7 +1403,7 @@ document.addEventListener("keydown", function(e){
   }
 });
 document.addEventListener("keyup", function(e){
-  if (e.code === "Space" && state.recording){ e.preventDefault(); stopRecording(false); }
+  if (e.code === "Space" && (state.recording || state.wantRec)){ e.preventDefault(); stopRecording(false); }
 });
 window.addEventListener("beforeunload", function(){ publishPresence(true); });
 
