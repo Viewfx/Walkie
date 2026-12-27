@@ -130,7 +130,6 @@
   .ptt-hint{ color:var(--panel-muted); font-size:14px; margin:12px 0 0; text-align:center; line-height:1.5; }
 
   .toggles{ display:grid; gap:10px; margin:20px 0 4px; }
-  @media (min-width:640px){ .toggles{ grid-template-columns:1fr 1fr; } }
   .toggle{
     display:flex; align-items:center; gap:12px; background:#1c262f; border:1px solid #2e3b47;
     border-radius:14px; padding:13px 15px; cursor:pointer; min-height:56px;
@@ -146,7 +145,6 @@
   .toast.show{ display:block; }
 
   .cols{ display:grid; gap:18px; margin-top:18px; }
-  @media (min-width:980px){ .cols{ grid-template-columns:1.15fr .85fr; align-items:start; } }
   .card{ background:var(--card); border:1px solid var(--line); border-radius:20px; padding:20px; }
   .card h2{ margin:0 0 6px; font-size:21px; font-weight:900; }
   .card p{ color:var(--muted); line-height:1.55; margin:0 0 12px; font-size:15px; }
@@ -161,8 +159,7 @@
   .play.playing{ background:var(--ok); }
   .msg .meta{ font-size:13px; color:var(--muted); font-family:"IBM Plex Mono",monospace; }
   .msg .meta b{ color:var(--ink); font-family:"Archivo",sans-serif; font-size:15px; }
-  .msg .body{ font-size:16px; line-height:1.45; margin-top:3px; overflow-wrap:break-word; }
-  .msg .body.none{ color:var(--muted); font-style:italic; }
+  .msg .body{ font-size:16px; line-height:1.45; margin-top:3px; color:var(--muted); }
   .hidden{ display:none !important; }
   @media (prefers-reduced-motion: reduce){
     *{ animation:none !important; transition:none !important; }
@@ -214,20 +211,16 @@
 
     <div class="screen" aria-live="polite">
       <div class="who" id="screenWho">En espera</div>
-      <div class="txt placeholder" id="screenTxt">Mantén pulsado el botón naranja y habla. Lo que digan los demás sonará solo y se leerá aquí en grande.</div>
+      <div class="txt placeholder" id="screenTxt">Mantén pulsado el botón naranja y habla. Lo que digan los demás sonará solo.</div>
     </div>
 
     <div class="ptt-zone">
       <button id="ptt" type="button" aria-label="Mantener pulsado para hablar">HABLAR<small>mantén pulsado</small></button>
       <div class="recbar" aria-hidden="true"><i id="recFill"></i></div>
-      <p class="ptt-hint">Máximo 20 segundos por mensaje. Al soltar, suena en el móvil de los demás.</p>
+      <p class="ptt-hint">Máximo 20 segundos por mensaje. Al soltar, suena solo en el móvil de los demás.</p>
     </div>
 
     <div class="toggles">
-      <label class="toggle">
-        <input type="checkbox" id="transcriptToggle" checked />
-        <span><b>Transcripción en texto grande</b><span>Tu voz se escribe en español en directo, en tu pantalla y en la de los demás.</span></span>
-      </label>
       <label class="toggle">
         <input type="checkbox" id="headsetToggle" />
         <span><b>Botón del auricular con cable</b><span>Una pulsación del botón del micro empieza a grabar y otra envía, sin tocar la pantalla.</span></span>
@@ -243,20 +236,6 @@
       <p>Toca ▶ para volver a escuchar cualquier mensaje.</p>
       <div id="history"><p class="hist-empty">Todavía no hay mensajes en esta sala.</p></div>
     </section>
-
-    <section class="card" aria-label="Subirlo a GitHub Pages">
-      <h2>Subirlo a GitHub Pages</h2>
-      <p>Esta página es un único archivo HTML, sin servidor propio: la voz pasa por el servicio público MQTT.
-         Descárgalo y súbelo tal cual.</p>
-      <ol>
-        <li>Pulsa <b>«Descargar index.html»</b>.</li>
-        <li>En GitHub crea un repositorio (por ejemplo <code>walkie</code>) y sube el archivo con <b>Add file → Upload files</b>. Tiene que llamarse <code>index.html</code>.</li>
-        <li>Ve a <b>Settings → Pages</b>, elige la rama <code>main</code> y guarda.</li>
-        <li>En un minuto tendrás tu dirección <code>tuusuario.github.io/walkie</code>. Compártela por WhatsApp y que cada uno entre con el código de sala.</li>
-      </ol>
-      <p>Importante: ábrelo desde esa dirección <code>https</code>, no desde el archivo suelto, o el navegador no dejará usar el micrófono.</p>
-      <button class="btn" id="downloadBtn" type="button" style="width:100%">Descargar index.html para GitHub</button>
-    </section>
   </div>
 </main>
 
@@ -270,8 +249,6 @@
    Audio: ADPCM 16 kHz propio (sin códecs del navegador), para que
    un mensaje grabado en Android suene igual en iPhone y al revés.
    ============================================================ */
-var PRISTINE_HTML = "<!doctype html>\n" + document.documentElement.outerHTML;
-
 var $ = function(id){ return document.getElementById(id); };
 var MAX_SECONDS = 20;
 var SAMPLE_RATE = 16000;
@@ -284,11 +261,11 @@ var TOPIC_ROOT = "walkie-intercom-sergio/v1/";
 var state = {
   client:null, brokerIdx:0, connected:false, everConnected:false,
   room:"", name:"", myId:"u" + Math.random().toString(36).slice(2,10),
-  people:{}, seen:{}, history:[], playQueue:[], playing:false,
+  people:{}, speaking:{}, seen:{}, history:[], playQueue:[], playing:false,
   micStream:null, audioCtx:null, source:null, processor:null, analyser:null,
   recording:false, recChunks:[], recStartedAt:0, recTimer:null, recId:"",
-  recognition:null, finalText:"", interimText:"", lastLiveSent:0,
-  headsetOn:false, connectTimer:null, heartbeat:null, leaving:false
+  headsetOn:false, connectTimer:null, heartbeat:null, leaving:false,
+  wantRec:false, tailTimer:null, micPromise:null, current:null, wakeLock:null
 };
 
 /* ---------------- Códec ADPCM (IMA) ---------------- */
@@ -380,6 +357,19 @@ function beep(freq, ms, when, vol){
 }
 function vibrate(p){ try{ if (navigator.vibrate) navigator.vibrate(p); }catch(e){} }
 
+/* La pantalla no se apaga en la sala: con el móvil bloqueado no puede sonar nada */
+function keepAwake(on){
+  if (!on){
+    if (state.wakeLock){ state.wakeLock.release().catch(function(){}); state.wakeLock = null; }
+    return;
+  }
+  if (!navigator.wakeLock || document.visibilityState !== "visible") return;
+  if (state.wakeLock && !state.wakeLock.released) return;
+  navigator.wakeLock.request("screen").then(function(lock){
+    if (state.leaving) lock.release().catch(function(){}); else state.wakeLock = lock;
+  }).catch(function(){});
+}
+
 /* ---------------- Sala: entrar / salir ---------------- */
 function makeCode(){
   var chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", c = "";
@@ -397,6 +387,7 @@ function enterRoom(code){
   $("historyCard").classList.remove("hidden");
   renderPeople();
   ensureAudioCtx(); /* gesto del usuario: desbloquea el sonido en iPhone */
+  keepAwake(true);
   connectBroker(0);
   window.scrollTo(0,0);
 }
@@ -407,6 +398,8 @@ function leaveRoom(){
   clearInterval(state.heartbeat);
   if (state.client){ try{ state.client.end(true); }catch(e){} state.client = null; }
   state.connected = false; state.people = {}; state.playQueue = [];
+  if (state.current) state.current.stop();
+  keepAwake(false);
   setHeadset(false); $("headsetToggle").checked = false;
   $("roomView").classList.add("hidden");
   $("historyCard").classList.add("hidden");
@@ -480,10 +473,13 @@ function onMessage(t, payload){
   if (!msg || msg.from === state.myId) return;
   if (t.slice(-5) === "/live"){
     markSpeaking(msg.from, true);
-    if (msg.text) setScreen(msg.name + " está hablando", msg.text);
-    else setScreen(msg.name + " está hablando…", "…", { placeholder:true });
+    var talking = msg.name + " está hablando…";
+    if (!state.playing && !state.recording) setScreen(talking, "…", { placeholder:true });
     clearTimeout(state._speakT);
-    state._speakT = setTimeout(function(){ markSpeaking(msg.from, false); }, 4000);
+    state._speakT = setTimeout(function(){ /* soltó sin enviar nada */
+      markSpeaking(msg.from, false);
+      if ($("screenWho").textContent === talking) setScreen("En espera", "Mantén pulsado el botón naranja y habla.", { placeholder:true });
+    }, 4000);
     return;
   }
   if (t.slice(-6) === "/voice" && msg.type === "voice"){
@@ -508,30 +504,51 @@ function renderPeople(){
   $("people").innerHTML = ids.map(function(id){
     var p = state.people[id];
     var name = id === state.myId ? state.name + " (tú)" : (p ? p.name : "…");
-    return '<span class="chip" data-id="' + esc(id) + '"><i></i>' + esc(name) + "</span>";
+    return '<span class="chip' + (state.speaking[id] ? " speaking" : "") + '" data-id="' + esc(id) + '"><i></i>' + esc(name) + "</span>";
   }).join("") || '<span class="chip"><i></i>' + esc(state.name) + " (tú)</span>";
 }
 function markSpeaking(id, on){
+  state.speaking[id] = !!on;
   var chip = document.querySelector('.chip[data-id="' + id + '"]');
   if (chip) chip.classList.toggle("speaking", !!on);
 }
 
 /* ---------------- Audio: captura ---------------- */
+function setAudioSession(type){ /* iPhone: "playback" suena aunque esté en silencio */
+  try{ if (navigator.audioSession) navigator.audioSession.type = type; }catch(e){}
+}
 function ensureAudioCtx(){
   if (!state.audioCtx){
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) state.audioCtx = new AC();
+    if (AC){
+      setAudioSession("playback");
+      state.audioCtx = new AC();
+      state.audioCtx.onstatechange = function(){ if (state.audioCtx.state === "running") pumpQueue(); };
+    }
   }
-  if (state.audioCtx && state.audioCtx.state === "suspended") state.audioCtx.resume();
+  /* iPhone usa además el estado "interrupted" (llamada, pantalla bloqueada…) */
+  if (state.audioCtx && state.audioCtx.state !== "running") state.audioCtx.resume().catch(function(){});
   return state.audioCtx;
+}
+function audioReady(){ /* true si el sonido puede salir ya; false si el móvil lo tiene bloqueado */
+  var ctx = ensureAudioCtx();
+  if (!ctx) return Promise.resolve(false);
+  if (ctx.state === "running") return Promise.resolve(true);
+  return new Promise(function(resolve){
+    var end = function(){ resolve(ctx.state === "running"); };
+    ctx.resume().then(end, end);
+    setTimeout(end, 800);
+  });
 }
 function ensureMic(){
   if (state.micStream && state.micStream.active) return Promise.resolve(true);
+  if (state.micPromise) return state.micPromise;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
     toast("roomToast","Este navegador no deja usar el micrófono aquí. Abre la página desde su dirección https (GitHub Pages) en Safari o Chrome.");
     return Promise.resolve(false);
   }
-  return navigator.mediaDevices.getUserMedia({
+  setAudioSession("play-and-record");
+  state.micPromise = navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation:true, noiseSuppression:true, autoGainControl:true }
   }).then(function(stream){
     state.micStream = stream;
@@ -547,26 +564,37 @@ function ensureMic(){
     state.processor.connect(mute); mute.connect(ctx.destination);
     return true;
   }).catch(function(){
+    setAudioSession("playback");
     toast("roomToast","No has dado permiso al micrófono. Actívalo en los ajustes del navegador para esta página y vuelve a intentarlo.");
     return false;
-  });
+  }).then(function(ok){ state.micPromise = null; return ok; });
+  return state.micPromise;
 }
 function processRecording(){
   var ctx = state.audioCtx, total = 0, i;
   state.recChunks.forEach(function(c){ total += c.length; });
   var raw = new Float32Array(total), off = 0;
   state.recChunks.forEach(function(c){ raw.set(c, off); off += c.length; });
-  /* Filtro paso-alto suave (quita golpes y zumbidos graves) */
-  var hp = new Float32Array(total), prevIn = 0, prevOut = 0, a = 0.96;
+  /* Paso-alto a 80 Hz: quita golpes y zumbidos sin adelgazar la voz */
+  var hp = new Float32Array(total), prevIn = 0, prevOut = 0, a = 1 / (1 + 2*Math.PI*80/ctx.sampleRate);
   for (i=0;i<total;i++){ var y = a*(prevOut + raw[i] - prevIn); hp[i] = y; prevIn = raw[i]; prevOut = y; }
-  /* Remuestreo a 16 kHz promediando (antialias sencillo) */
+  /* Remuestreo a 16 kHz con filtro sinc: conserva mejor las consonantes */
   var ratio = ctx.sampleRate / SAMPLE_RATE;
   var outLen = Math.floor(total / ratio);
   var out = new Float32Array(outLen), peak = 0;
+  var cut = Math.min(1, 1/ratio) * 0.94, half = Math.ceil(12 * Math.max(1, ratio)), RES = 256;
+  var kernel = new Float32Array(half*RES + 1);
+  for (i=0;i<kernel.length;i++){
+    var x = i/RES, p = Math.PI*x*cut;
+    kernel[i] = (i ? Math.sin(p)/p : 1) * (0.5 + 0.5*Math.cos(Math.PI*x/half));
+  }
   for (i=0;i<outLen;i++){
-    var start = Math.floor(i*ratio), end = Math.min(total, Math.floor((i+1)*ratio));
-    var sum = 0; for (var j=start;j<end;j++) sum += hp[j];
-    out[i] = sum / Math.max(1, end-start);
+    var c = i*ratio, end = Math.min(total-1, Math.floor(c+half)), sum = 0, weight = 0;
+    for (var j=Math.max(0, Math.ceil(c-half)); j<=end; j++){
+      var k = kernel[Math.round(Math.abs(j-c)*RES)];
+      sum += hp[j]*k; weight += k;
+    }
+    out[i] = sum / weight;
     var abs = Math.abs(out[i]); if (abs > peak) peak = abs;
   }
   /* Normaliza el volumen para que se oiga parecido en todos los móviles */
@@ -574,64 +602,24 @@ function processRecording(){
     var gain = Math.min(4, 0.89 / peak);
     for (i=0;i<outLen;i++) out[i] = Math.max(-1, Math.min(1, out[i]*gain));
   }
-  return { samples: out, seconds: outLen / SAMPLE_RATE };
-}
-
-/* ---------------- Transcripción ---------------- */
-function startRecognition(){
-  state.finalText = ""; state.interimText = "";
-  if (!$("transcriptToggle").checked) return;
-  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return;
-  try{
-    var rec = new SR();
-    rec.lang = "es-ES"; rec.continuous = true; rec.interimResults = true;
-    rec.onresult = function(e){
-      var interim = "";
-      for (var i=e.resultIndex;i<e.results.length;i++){
-        if (e.results[i].isFinal) state.finalText += e.results[i][0].transcript;
-        else interim += e.results[i][0].transcript;
-      }
-      state.interimText = interim;
-      var text = (state.finalText + interim).trim();
-      if (text) setScreen("Tú · transcribiendo", text, { rec:true });
-      var now = Date.now();
-      if (now - state.lastLiveSent > 300){
-        state.lastLiveSent = now;
-        publish("live", { from:state.myId, name:state.name, text:text, ts:now }, { qos:0 });
-      }
-    };
-    rec.onerror = function(){};
-    rec.onend = function(){
-      if (state.recording && state.recognition === rec){
-        try{ rec.start(); }catch(e){}
-      }
-    };
-    state.recognition = rec;
-    rec.start();
-  }catch(e){ state.recognition = null; }
-}
-function stopRecognition(){
-  return new Promise(function(resolve){
-    var rec = state.recognition; state.recognition = null;
-    if (!rec) return resolve("");
-    var done = false;
-    var finish = function(){
-      if (done) return; done = true;
-      resolve((state.finalText + state.interimText).trim());
-    };
-    rec.onend = finish;
-    try{ rec.stop(); }catch(e){ finish(); }
-    setTimeout(finish, 700);
-  });
+  return { samples: out, seconds: outLen / SAMPLE_RATE, peak: peak };
 }
 
 /* ---------------- Grabar y enviar ---------------- */
+function publishLive(){
+  publish("live", { from:state.myId, name:state.name, text:"", ts:Date.now() }, { qos:0 });
+}
 function startRecording(){
-  if (state.recording) return;
+  if (state.recording || state.wantRec) return;
+  state.wantRec = true;
   ensureAudioCtx();
   ensureMic().then(function(ok){
+    var want = state.wantRec; state.wantRec = false;
     if (!ok || state.recording) return;
+    if (!want){ /* soltó antes de tiempo, p. ej. para aceptar el permiso del micro */
+      if (!state.playing) setScreen("Micrófono listo", "Mantén pulsado el botón mientras hablas y suelta al terminar.", { placeholder:true });
+      return;
+    }
     state.recording = true;
     state.recChunks = [];
     state.recId = state.myId + "-" + Date.now();
@@ -640,114 +628,178 @@ function startRecording(){
     btn.classList.add("rec");
     btn.innerHTML = "GRABANDO<small>suelta para enviar</small>";
     setScreen("Tú · grabando", "Habla ahora…", { rec:true, placeholder:true });
-    publish("live", { from:state.myId, name:state.name, text:"", ts:Date.now() }, { qos:0 });
-    startRecognition();
+    publishLive();
+    var liveAt = Date.now();
     vibrate(30);
     clearInterval(state.recTimer);
     state.recTimer = setInterval(function(){
       var elapsed = (Date.now() - state.recStartedAt) / 1000;
       $("recFill").style.width = Math.min(100, elapsed / MAX_SECONDS * 100) + "%";
+      if (Date.now() - liveAt > 2500){ liveAt = Date.now(); publishLive(); } /* sigue hablando */
       if (elapsed >= MAX_SECONDS) stopRecording(false);
     }, 100);
   });
 }
 function stopRecording(discard){
-  if (!state.recording) return;
-  state.recording = false;
+  state.wantRec = false;
+  if (!state.recording || (state.tailTimer && !discard)) return;
+  var elapsed = (Date.now() - state.recStartedAt) / 1000;
   clearInterval(state.recTimer);
   $("recFill").style.width = "0";
   var btn = $("ptt");
   btn.classList.remove("rec");
   btn.innerHTML = "HABLAR<small>mantén pulsado</small>";
-  var elapsed = (Date.now() - state.recStartedAt) / 1000;
-  if (discard){ stopRecognition(); return; }
+  clearTimeout(state.tailTimer); state.tailTimer = null;
+  if (discard || elapsed < 0.4) return endRecording(discard, elapsed);
+  /* Se suele soltar mientras suena la última sílaba: graba un pelín más */
+  state.tailTimer = setTimeout(function(){ state.tailTimer = null; endRecording(false, elapsed); }, 300);
+}
+function endRecording(discard, elapsed){
+  state.recording = false;
+  if (discard) return;
   if (elapsed < 0.4){
-    stopRecognition();
     setScreen("En espera", "Mantén pulsado el botón mientras hablas y suelta al terminar.", { placeholder:true });
+    pumpQueue();
     return;
   }
   var processed = processRecording();
-  stopRecognition().then(function(transcript){
-    var bytes = adpcmEncode(processed.samples);
-    var msg = {
-      v:1, type:"voice", id:state.recId, from:state.myId, name:state.name,
-      ts:Date.now(), dur:Math.round(processed.seconds*10)/10,
-      rate:SAMPLE_RATE, count:processed.samples.length,
-      codec:"adpcm", data:bytesToB64(bytes), transcript:transcript || ""
-    };
-    if (!publish("voice", msg, { qos:1 })){
-      toast("roomToast","Sin conexión: el mensaje no se ha enviado. Espera a que ponga «Conectado» y repítelo.");
-      setScreen("No enviado", transcript || "Sin conexión en este momento.", { placeholder:!transcript });
-      return;
-    }
-    state.seen[msg.id] = true;
-    addHistory(msg, true);
-    setScreen("Tú · enviado", transcript || "Mensaje de voz enviado (" + msg.dur + " s).",
-      { placeholder:!transcript });
-    beep(660, 70, 0, 0.06); beep(990, 90, 0.09, 0.06); /* roger */
-    vibrate(20);
-    setTimeout(pumpQueue, 350);
-  });
+  if (processed.peak < 0.003){ /* grabación muda */
+    setScreen("No se ha oído nada", "Acércate al micrófono y repítelo.", { placeholder:true });
+    pumpQueue();
+    return;
+  }
+  var msg = {
+    v:1, type:"voice", id:state.recId, from:state.myId, name:state.name,
+    ts:Date.now(), dur:Math.round(processed.seconds*10)/10,
+    rate:SAMPLE_RATE, count:processed.samples.length,
+    codec:"adpcm", data:bytesToB64(adpcmEncode(processed.samples))
+  };
+  if (!publish("voice", msg, { qos:1 })){
+    toast("roomToast","Sin conexión: el mensaje no se ha enviado. Espera a que ponga «Conectado» y repítelo.");
+    setScreen("No enviado", "Sin conexión en este momento.", { placeholder:true });
+    pumpQueue();
+    return;
+  }
+  state.seen[msg.id] = true;
+  addHistory(msg, true);
+  showMessage(msg, "Tú · enviado");
+  beep(660, 70, 0, 0.06); beep(990, 90, 0.09, 0.06); /* roger */
+  vibrate(20);
+  setTimeout(pumpQueue, 350);
 }
 function toggleRecording(){
   if (state.recording) stopRecording(false); else startRecording();
 }
 
 /* ---------------- Reproducción ---------------- */
-function playMessage(msg, btn){
-  var ctx = ensureAudioCtx();
-  if (!ctx) return Promise.resolve();
+function showMessage(msg, who){
+  setScreen(who || msg.name + (msg._mine ? " (tú)" : ""), "Mensaje de voz (" + (msg.dur||"?") + " s).", { placeholder:true });
+}
+/* Devuelve "ok", "error" (mensaje dañado) o "blocked" (el móvil ha cortado el sonido) */
+function playMessage(msg){
   return new Promise(function(resolve){
+    var ctx = state.audioCtx, src, timer;
+    var finish = function(result){
+      if (!src) return resolve(result);
+      clearInterval(timer);
+      src.onended = null;
+      try{ src.stop(); }catch(e){}
+      src = null; state.current = null;
+      markPlaying();
+      resolve(result);
+    };
     try{
       var samples = adpcmDecode(b64ToBytes(msg.data), msg.count);
       var buffer = ctx.createBuffer(1, samples.length, msg.rate || SAMPLE_RATE);
       buffer.getChannelData(0).set(samples);
-      var src = ctx.createBufferSource(); src.buffer = buffer;
+      src = ctx.createBufferSource(); src.buffer = buffer;
       src.connect(ctx.destination);
-      if (btn) btn.classList.add("playing");
-      src.onended = function(){ if (btn) btn.classList.remove("playing"); resolve(); };
+      src.onended = function(){ finish("ok"); };
       src.start();
-    }catch(e){ if (btn) btn.classList.remove("playing"); resolve(); }
+    }catch(e){ return finish("error"); }
+    state.current = { msg:msg, stop:function(){ finish("ok"); } };
+    markPlaying();
+    /* Vigila que el reloj del audio no se quede parado */
+    var last = ctx.currentTime, movedAt = Date.now();
+    timer = setInterval(function(){
+      var now = ctx.currentTime;
+      if (now !== last){ last = now; movedAt = Date.now(); }
+      else if (Date.now() - movedAt > 1500) finish("blocked");
+    }, 100);
   });
 }
 function pumpQueue(){
   if (state.playing || state.recording || !state.playQueue.length) return;
-  var msg = state.playQueue.shift();
+  playNow(state.playQueue.shift(), true);
+}
+function playNow(msg, auto){
   state.playing = true;
-  setScreen(msg.name, msg.transcript || "Mensaje de voz (" + (msg.dur||"?") + " s).",
-    { placeholder:!msg.transcript });
-  beep(880, 90, 0, 0.1);
-  vibrate(60);
+  var release = function(){ state.playing = false; pumpQueue(); };
+  var retryLater = function(){ /* no se pierde: vuelve a la cola hasta que haya sonido */
+    state.playing = false;
+    if (state.leaving) return;
+    if (auto) state.playQueue.unshift(msg);
+    if (state.recording) return;
+    showMessage(msg, "Toca la pantalla para oír a " + msg.name);
+  };
+  audioReady().then(function(ok){
+    if (state.leaving) return release();
+    if (!ok || (auto && state.recording)) return retryLater();
+    showMessage(msg);
+    if (auto){ beep(880, 90, 0, 0.1); vibrate(60); }
+    setTimeout(function(){
+      if (state.leaving) return release();
+      playMessage(msg).then(function(result){
+        if (result === "blocked") return retryLater();
+        if (auto && result === "ok"){ beep(660, 70, 0, 0.05); beep(990, 90, 0.09, 0.05); }
+        release();
+      });
+    }, auto ? 160 : 0);
+  });
+}
+function replay(msg){ /* botón ▶ del historial */
+  var again = state.current && state.current.msg === msg;
+  if (state.current) state.current.stop();
+  if (again) return; /* segundo toque: parar */
   setTimeout(function(){
-    playMessage(msg).then(function(){
-      beep(660, 70, 0, 0.05); beep(990, 90, 0.09, 0.05);
-      state.playing = false;
-      pumpQueue();
-    });
-  }, 160);
+    if (state.playing) state.playQueue.unshift(msg); else playNow(msg, false);
+  }, 0);
+}
+function wakeAudio(){ /* cualquier toque, o volver a la página, reactiva el sonido */
+  if (!state.room || state.leaving) return;
+  keepAwake(true);
+  audioReady().then(function(ok){ if (ok) pumpQueue(); });
 }
 
 /* ---------------- Historial ---------------- */
 function addHistory(msg, mine){
   msg._mine = !!mine;
   state.history.unshift(msg);
+  renderHistory();
+}
+function markPlaying(){
+  Array.prototype.forEach.call(document.querySelectorAll("#history .play"), function(btn){
+    var on = !!state.current && state.current.msg === state.history[Number(btn.getAttribute("data-i"))];
+    btn.classList.toggle("playing", on);
+    btn.textContent = on ? "■" : "▶";
+  });
+}
+function renderHistory(){
   var box = $("history");
   box.innerHTML = state.history.map(function(m, i){
     var time = new Date(m.ts).toLocaleTimeString("es-ES", { hour:"2-digit", minute:"2-digit" });
-    var body = m.transcript
-      ? '<div class="body">' + esc(m.transcript) + "</div>"
-      : '<div class="body none">Mensaje de voz · ' + esc(m.dur) + " s</div>";
     return '<div class="msg"><button class="play" type="button" data-i="' + i +
       '" aria-label="Escuchar mensaje de ' + esc(m.name) + '">▶</button>' +
       '<div><div class="meta"><b>' + esc(m._mine ? m.name + " (tú)" : m.name) +
-      "</b> · " + time + " · " + esc(m.dur) + " s</div>" + body + "</div></div>";
+      "</b> · " + time + '</div><div class="body">Mensaje de voz · ' + esc(m.dur) + " s</div></div></div>";
   }).join("");
   Array.prototype.forEach.call(box.querySelectorAll(".play"), function(btn){
     btn.addEventListener("click", function(){
       ensureAudioCtx();
-      playMessage(state.history[Number(btn.getAttribute("data-i"))], btn);
+      replay(state.history[Number(btn.getAttribute("data-i"))]);
     });
   });
+  markPlaying();
 }
 
 /* ---------------- Botón del auricular con cable ----------------
@@ -790,16 +842,6 @@ function setHeadset(on){
   }
 }
 
-/* ---------------- Descarga para GitHub ---------------- */
-function downloadHtml(){
-  var blob = new Blob([PRISTINE_HTML], { type:"text/html;charset=utf-8" });
-  var a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "index.html";
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
-}
-
 /* ---------------- Eventos ---------------- */
 $("createBtn").addEventListener("click", function(){ enterRoom(makeCode()); });
 $("joinBtn").addEventListener("click", function(){
@@ -815,7 +857,6 @@ $("nameInput").addEventListener("keydown", function(e){
   if (e.key === "Enter") $("createBtn").click();
 });
 $("leaveBtn").addEventListener("click", leaveRoom);
-$("downloadBtn").addEventListener("click", downloadHtml);
 $("copyCodeBtn").addEventListener("click", function(){
   var done = function(){ toast("roomToast","Código copiado: " + state.room + ". Pásalo a tu equipo por WhatsApp."); };
   if (navigator.clipboard && navigator.clipboard.writeText){
@@ -823,6 +864,8 @@ $("copyCodeBtn").addEventListener("click", function(){
   } else done();
 });
 $("headsetToggle").addEventListener("change", function(){ setHeadset(this.checked); });
+["pointerup","touchend","keydown"].forEach(function(ev){ document.addEventListener(ev, wakeAudio, true); });
+document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "visible") wakeAudio(); });
 
 var ptt = $("ptt");
 ptt.addEventListener("pointerdown", function(e){
@@ -841,7 +884,7 @@ document.addEventListener("keydown", function(e){
   }
 });
 document.addEventListener("keyup", function(e){
-  if (e.code === "Space" && state.recording){ e.preventDefault(); stopRecording(false); }
+  if (e.code === "Space" && (state.recording || state.wantRec)){ e.preventDefault(); stopRecording(false); }
 });
 window.addEventListener("beforeunload", function(){ publishPresence(true); });
 
