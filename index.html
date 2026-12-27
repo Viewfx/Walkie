@@ -238,7 +238,7 @@
     <div class="toggles">
       <label class="toggle">
         <input type="checkbox" id="srToggle" checked />
-        <span><b>Transcripción automática en español</b><span>El texto aparece en grande mientras hablas y viaja con tu voz. Funciona igual en iPhone y en Android: el reconocimiento se hace dentro del móvil, sin depender del sistema ni de un servicio externo. La primera vez descarga el modelo en español (40 MB) y queda guardado en el móvil.</span></span>
+        <span><b>Transcripción automática en español</b><span>El texto aparece en grande mientras hablas y viaja con tu voz; al soltar, el mensaje se vuelve a transcribir para completar lo que falte, así que el texto puede terminar de llegar unos segundos después de la voz. Funciona igual en iPhone y en Android: el reconocimiento se hace dentro del móvil, sin depender del sistema ni de un servicio externo. La primera vez descarga el modelo en español (40 MB) y queda guardado en el móvil.</span></span>
       </label>
       <label class="toggle">
         <input type="checkbox" id="headsetToggle" />
@@ -271,8 +271,13 @@
    navegador, el mismo sistema en iPhone y Android, sin usar el
    reconocimiento del sistema operativo. El texto en directo viaja
    por MQTT mientras se habla y el final como actualización del
-   mismo mensaje, sin retrasar la voz. Si un mensaje llega sin
-   texto, este móvil lo transcribe al recibirlo.
+   mismo mensaje, sin retrasar la voz. Después, el mensaje grabado
+   se vuelve a transcribir con el volumen normalizado y se publica
+   el texto más completo de los dos; si un mensaje llega sin texto
+   (o con muy poco para su duración), este móvil lo transcribe al
+   recibirlo. Nunca se da una transcripción por terminada por
+   temporizador: se espera a que el motor entregue su resultado
+   final, aunque el móvil vaya cargado y tarde unos segundos.
    ============================================================ */
 var $ = function(id){ return document.getElementById(id); };
 var MAX_SECONDS = 20;
@@ -299,8 +304,9 @@ var state = {
   wantRec:false, tailTimer:null, micPromise:null, current:null, wakeLock:null,
   micEverGranted:false, audioSessionType:"", lastShownId:"",
   pendingTexts:{}, liveSess:null, lastLiveText:"", lastLiveAt:0,
+  pendingTranscripts:{}, /* textos que no han podido salir por MQTT: se reintentan */
   tr:{ status:"idle", progress:0, model:null, loadPromise:null,
-       queue:[], active:null, timer:null }
+       queue:[], active:null, timer:null, loadRetries:0, retryTimer:null }
 };
 var IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -468,6 +474,9 @@ function leaveRoom(){
   state.leaving = true;
   abortLiveTranscription();
   clearTrQueue();
+  state.pendingTranscripts = {};
+  clearTimeout(state._flushTimer); state._flushTimer = null;
+  clearTimeout(state.tr.retryTimer);
   if (state.recording) stopRecording(true);
   publishPresence(true);
   clearInterval(state.heartbeat);
@@ -513,6 +522,7 @@ function connectBroker(idx){
     setStatus("Conectado · " + broker.label, "on");
     client.subscribe([topic("voice"), topic("live"), topic("text"), topic("presence/+")], { qos: 1 });
     publishPresence(false);
+    flushPendingTranscripts(); /* textos que no pudieron salir antes */
     clearInterval(state.heartbeat);
     state.heartbeat = setInterval(function(){ publishPresence(false); prunePeople(); }, 20000);
   });
@@ -575,10 +585,11 @@ function onMessage(t, payload){
     if (!msg.text && state.pendingTexts[msg.id]) msg.text = state.pendingTexts[msg.id];
     delete state.pendingTexts[msg.id];
     addHistory(msg, false);
-    if (!msg.text && srEnabled()){
-      /* Si quien habla no ha podido transcribir, lo hace este móvil.
-         Se espera unos segundos por si el texto viene de camino. */
-      try{ queueTranscription(msg, adpcmDecode(b64ToBytes(msg.data), msg.count), 3500); }catch(e){}
+    if (srEnabled() && textLooksShort(msg)){
+      /* Si quien habla no ha podido transcribir (sin texto, o muy poco
+         para lo que dura el mensaje), lo hace este móvil. Se espera unos
+         segundos por si el texto de quien habla viene de camino. */
+      try{ queueTranscription(msg, adpcmDecode(b64ToBytes(msg.data), msg.count), msg.text ? 5000 : 3000, true); }catch(e){}
     }
     state.playQueue.push(msg);
     pumpQueue();
@@ -876,45 +887,120 @@ function loadTranscriber(){
     });
   }).then(function(model){
     try{ model.setLogLevel(-2); }catch(e){}
-    tr.model = model; tr.status = "ready"; tr.loadPromise = null;
+    tr.model = model; tr.status = "ready"; tr.loadPromise = null; tr.loadRetries = 0;
     refreshSrStatus(); pumpTrQueue();
     return true;
   }).catch(function(){
     tr.status = "error"; tr.loadPromise = null;
     refreshSrStatus();
+    /* Reintento automático: sin esto, los mensajes en cola se quedaban
+       sin transcribir hasta tocar el botón a mano. */
+    if (srEnabled() && state.room && !state.leaving && tr.loadRetries < 3){
+      tr.loadRetries++;
+      clearTimeout(tr.retryTimer);
+      tr.retryTimer = setTimeout(function(){ if (srEnabled()) loadTranscriber(); }, 6000);
+    }
     return false;
   });
   return tr.loadPromise;
 }
 
-/* ----- Reconocedor: sesiones en directo y trabajos grabados ----- */
+/* ----- Reconocedor: sesiones en directo y trabajos grabados -----
+   Cada trozo de audio enviado al motor recibe exactamente una
+   respuesta (resultado o parcial) y la petición de resultado final
+   recibe otra. Contando respuestas se sabe con certeza cuándo ha
+   llegado el texto final, aunque el worker vaya por detrás del
+   tiempo real. Antes se daba por terminado por temporizador y, si
+   el móvil iba cargado, el texto se descartaba antes de llegar:
+   era la causa de que a veces no apareciera la transcripción. */
+function newSess(id){
+  return { id:id || "", rec:null, finals:[], partial:"", sentText:"",
+    voiceSent:false, done:false, completed:false, finalRequested:false,
+    sentChunks:0, responses:0, level:0, gain:1 };
+}
 function attachRecognizer(sess, sampleRate, live){
   var rec = new state.tr.model.KaldiRecognizer(sampleRate);
   sess.rec = rec;
   rec.on("result", function(m){
+    sess.responses++;
     if (sess.done) return;
     var t = m && m.result ? cleanText(m.result.text) : "";
     if (t) sess.finals.push(t);
     sess.partial = "";
     onSessText(sess, live);
-    if (sess.finalRequested) scheduleSessDone(sess);
+    checkSessDone(sess);
   });
   rec.on("partialresult", function(m){
+    sess.responses++;
     if (sess.done) return;
     sess.partial = m && m.result ? cleanText(m.result.partial) : "";
     onSessText(sess, live);
+    checkSessDone(sess);
+  });
+  rec.on("error", function(){
+    sess.responses++;
+    if (!sess.done) checkSessDone(sess);
   });
 }
-function scheduleSessDone(sess){
-  /* No basta un silencio breve entre resultados: con el worker ocupado
-     puede llegar un resultado parcial y el resto un segundo después.
-     Se espera además un mínimo proporcional a la duración del audio. */
-  clearTimeout(sess._doneTimer);
-  var delay = sess._quietMs || 700;
-  if (sess._minDoneAt) delay = Math.max(delay, sess._minDoneAt - Date.now());
-  sess._doneTimer = setTimeout(function(){
-    if (sess._complete) sess._complete();
-  }, delay);
+function feedSess(sess, chunk, sampleRate){
+  sess.sentChunks++;
+  try{ sess.rec.acceptWaveformFloat(chunk, sampleRate); }
+  catch(e){ sess.responses++; checkSessDone(sess); }
+}
+function requestSessFinal(sess, hardMs){
+  sess.finalRequested = true;
+  try{ sess.rec.retrieveFinalResult(); }
+  catch(e){ sess.responses++; }
+  /* Red de seguridad por si el motor muriera: muy generosa, para no
+     cortar nunca una transcripción lenta pero viva. */
+  clearTimeout(sess._hardTimer);
+  sess._hardTimer = setTimeout(function(){ if (sess._complete) sess._complete(); }, hardMs);
+  checkSessDone(sess);
+}
+function checkSessDone(sess){
+  if (sess.finalRequested && sess.responses >= sess.sentChunks + 1 && sess._complete)
+    sess._complete();
+}
+function wordCount(text){
+  text = cleanText(text);
+  return text ? text.split(" ").length : 0;
+}
+/* Texto sospechosamente corto para lo que dura el mensaje: probablemente
+   la transcripción en directo se quedó a medias y hay que rehacerla. */
+function textLooksShort(msg){
+  var words = wordCount(msg.text), dur = Number(msg.dur) || 0;
+  if (!words) return true;
+  return dur >= 3 && words < dur * 0.7;
+}
+/* El texto rehecho solo sustituye al que ya hay si es más completo. */
+function betterText(candidate, current){
+  return wordCount(candidate) > wordCount(current) ? candidate : current;
+}
+/* Publica un texto y, si en ese momento no hay conexión, lo guarda y
+   lo reintenta hasta que salga. Antes se perdía en silencio. */
+function publishTranscript(obj){
+  var pending = state.pendingTranscripts[obj.id];
+  if (pending && wordCount(pending.text) > wordCount(obj.text)) return false;
+  if (publish("text", obj, { qos:1 })){
+    delete state.pendingTranscripts[obj.id];
+    return true;
+  }
+  obj._expiresAt = Date.now() + 180000;
+  state.pendingTranscripts[obj.id] = obj;
+  return false;
+}
+function flushPendingTranscripts(){
+  if (state._flushTimer){ clearTimeout(state._flushTimer); state._flushTimer = null; }
+  var now = Date.now();
+  Object.keys(state.pendingTranscripts).forEach(function(id){
+    var obj = state.pendingTranscripts[id];
+    if (now > obj._expiresAt){ delete state.pendingTranscripts[id]; return; }
+    var copy = { type:"transcript", id:obj.id, from:obj.from,
+      name:obj.name, text:obj.text, ts:obj.ts };
+    if (publish("text", copy, { qos:1 })) delete state.pendingTranscripts[id];
+  });
+  if (Object.keys(state.pendingTranscripts).length && !state.leaving)
+    state._flushTimer = setTimeout(flushPendingTranscripts, 5000);
 }
 function removeSessRec(sess){
   if (sess && sess.rec){ try{ sess.rec.remove(); }catch(e){} sess.rec = null; }
@@ -933,13 +1019,12 @@ function publishTranscriptUpdate(sess){
   var text = sessText(sess);
   if (!text || text === sess.sentText) return;
   sess.sentText = text;
-  publish("text", { type:"transcript", id:sess.id, from:state.myId,
-    name:state.name, text:text, ts:Date.now() }, { qos:1 });
+  publishTranscript({ type:"transcript", id:sess.id, from:state.myId,
+    name:state.name, text:text, ts:Date.now() });
   applyTranscript(sess.id, text, state.name);
 }
 function startLiveTranscription(recId){
-  var sess = { id:recId, rec:null, finals:[], partial:"",
-    sentText:"", voiceSent:false, done:false, finalRequested:false };
+  var sess = newSess(recId);
   state.liveSess = sess;
   if (srEnabled() && state.tr.status === "ready"){
     try{ attachRecognizer(sess, state.audioCtx ? state.audioCtx.sampleRate : 48000, true); }
@@ -950,102 +1035,139 @@ function startLiveTranscription(recId){
 function feedLiveTranscription(chunk){
   var sess = state.liveSess;
   if (!sess || !sess.rec || sess.done || !state.recording) return;
-  try{ sess.rec.acceptWaveformFloat(chunk, state.audioCtx.sampleRate); }catch(e){}
+  /* Ganancia automática solo para el reconocedor: si el móvil entrega
+     la voz floja (pasa en el iPhone según la ruta de audio), el modelo
+     pequeño se queda sordo. Se sigue el nivel reciente y se sube la
+     copia que escucha el motor; la grabación que se envía no cambia. */
+  var peak = 0, i;
+  for (i=0;i<chunk.length;i++){ var a = Math.abs(chunk[i]); if (a > peak) peak = a; }
+  sess.level = Math.max(peak, sess.level * 0.92);
+  var target = sess.level > 0.01 ? Math.min(14, Math.max(1, 0.72 / sess.level)) : sess.gain;
+  sess.gain += (target - sess.gain) * 0.35;
+  var out = chunk;
+  if (sess.gain > 1.15){
+    out = new Float32Array(chunk.length);
+    for (i=0;i<chunk.length;i++)
+      out[i] = Math.max(-1, Math.min(1, chunk[i] * sess.gain));
+  }
+  feedSess(sess, out, state.audioCtx.sampleRate);
 }
 function abortLiveTranscription(){
   var sess = state.liveSess;
   if (sess){
     sess.done = true;
-    clearTimeout(sess._doneTimer); clearTimeout(sess._hardTimer);
+    clearTimeout(sess._hardTimer);
     removeSessRec(sess);
   }
   state.liveSess = null;
 }
 function finishLiveTranscription(sess, msg, samples){
-  if (!sess || !sess.rec){ queueTranscription(msg, samples, 0); return; }
-  sess._quietMs = 2500; /* margen para que el worker entregue el texto final */
-  sess._minDoneAt = Date.now() + 1500;
-  sess.finalRequested = true;
+  if (!sess || !sess.rec){ queueTranscription(msg, samples, 0, true); return; }
   sess._complete = function(){
     if (sess.completed) return;
     sess.completed = true;
-    clearTimeout(sess._doneTimer); clearTimeout(sess._hardTimer);
+    clearTimeout(sess._hardTimer);
     publishTranscriptUpdate(sess);
     sess.done = true;
     removeSessRec(sess);
     if (state.liveSess === sess) state.liveSess = null;
-    if (!sessText(sess)) queueTranscription(msg, samples, 0);
   };
-  try{ sess.rec.retrieveFinalResult(); }catch(e){}
-  scheduleSessDone(sess);
-  sess._hardTimer = setTimeout(sess._complete, 10000);
+  requestSessFinal(sess, 45000);
+  /* Siempre se verifica con el mensaje ya grabado y normalizado, sin
+     esperar a que el directo cierre: si el directo se quedó corto (o
+     su resultado final se pierde), el texto rehecho lo completa. */
+  queueTranscription(msg, samples, 0, true);
 }
 
 /* ----- Transcribir un mensaje ya grabado (16 kHz) ----- */
+/* Prepara la copia que escucha el motor: volumen fuerte y parejo, con
+   un poco de silencio al principio y al final para que no se coma la
+   primera ni la última palabra. La voz floja era otra causa de que
+   no saliera texto: el modelo pequeño necesita nivel. */
+function prepareTranscriptionSamples(samples){
+  var peak = 0, sum = 0, i;
+  for (i=0;i<samples.length;i++){
+    var a = Math.abs(samples[i]);
+    if (a > peak) peak = a;
+    sum += samples[i] * samples[i];
+  }
+  var rms = Math.sqrt(sum / Math.max(1, samples.length));
+  var gain = 1;
+  if (peak > 0.001 && rms > 0.0001)
+    gain = Math.min(60, Math.max(0.7, Math.min(0.95 / peak, 0.11 / rms)));
+  var pad = Math.floor(SAMPLE_RATE * 0.35);
+  var out = new Float32Array(samples.length + pad * 2);
+  for (i=0;i<samples.length;i++)
+    out[pad + i] = Math.max(-1, Math.min(1, samples[i] * gain));
+  return out;
+}
 function transcribeSamples(samples){
   return new Promise(function(resolve){
     if (state.tr.status !== "ready"){ resolve(""); return; }
-    var sess = { id:"", rec:null, finals:[], partial:"",
-      sentText:"", voiceSent:false, done:false, finalRequested:false, _quietMs:700 };
+    var sess = newSess("");
     try{ attachRecognizer(sess, SAMPLE_RATE, false); }
     catch(e){ resolve(""); return; }
+    var prepared = prepareTranscriptionSamples(samples);
     var finished = false;
     sess._complete = function(){
       if (finished) return;
       finished = true;
-      clearTimeout(sess._doneTimer); clearTimeout(sess._hardTimer);
+      clearTimeout(sess._hardTimer);
       var text = sessText(sess);
       sess.done = true;
       removeSessRec(sess);
       resolve(text);
     };
-    sess._minDoneAt = Date.now() + samples.length / 16 * 1.2 + 1000;
-    sess._hardTimer = setTimeout(sess._complete, Math.max(12000, samples.length / 16 * 3 + 4000));
     var i = 0, CH = 4000;
     (function feed(){
       if (finished) return;
-      var end = Math.min(samples.length, i + CH);
-      try{ sess.rec.acceptWaveformFloat(samples.slice(i, end), SAMPLE_RATE); }
-      catch(e){ sess._complete(); return; }
+      /* Si el usuario vuelve a hablar, el directo manda: este trabajo
+         espera para no robarle el motor. */
+      if (state.recording){ setTimeout(feed, 250); return; }
+      var end = Math.min(prepared.length, i + CH);
+      feedSess(sess, prepared.slice(i, end), SAMPLE_RATE);
       i = end;
-      if (i < samples.length) setTimeout(feed, 0);
-      else{
-        sess.finalRequested = true;
-        try{ sess.rec.retrieveFinalResult(); }catch(e){}
-        scheduleSessDone(sess);
-      }
+      /* Poco a poco: si el usuario vuelve a hablar, quedan pocos trozos
+         de este trabajo por delante de su directo en la cola del motor. */
+      if (i < prepared.length) setTimeout(feed, 25);
+      else requestSessFinal(sess, Math.max(30000, prepared.length / 16 * 4 + 10000));
     })();
   });
 }
-function queueTranscription(msg, samples, delayMs){
-  if (!msg || msg.text || !srEnabled() || !samples || !samples.length) return;
+function queueTranscription(msg, samples, delayMs, verify){
+  if (!msg || !srEnabled() || !samples || !samples.length) return;
+  if (!verify && msg.text) return;
   var tr = state.tr;
   var already = (tr.active && tr.active.msg.id === msg.id) ||
     tr.queue.some(function(q){ return q.msg.id === msg.id; });
   if (already) return;
   msg._trPending = true;
-  renderHistory();
   tr.queue.push({ msg:msg, samples:samples, readyAt:Date.now() + (delayMs || 0) });
-  while (tr.queue.length > 6){
+  while (tr.queue.length > 8){
     var dropped = tr.queue.shift();
     dropped.msg._trPending = false;
   }
+  renderHistory();
   if (tr.status !== "ready") loadTranscriber();
   pumpTrQueue();
 }
 function pumpTrQueue(){
   var tr = state.tr;
   if (tr.active || tr.status !== "ready") return;
-  var job = tr.queue[0];
-  if (!job) return;
-  var wait = job.readyAt - Date.now();
-  if (wait > 0){
-    clearTimeout(tr.timer);
-    tr.timer = setTimeout(pumpTrQueue, wait);
+  var now = Date.now(), idx = -1, nextAt = Infinity;
+  for (var i=0;i<tr.queue.length;i++){
+    if (tr.queue[i].readyAt <= now){ idx = i; break; }
+    if (tr.queue[i].readyAt < nextAt) nextAt = tr.queue[i].readyAt;
+  }
+  if (idx === -1){
+    if (tr.queue.length){
+      clearTimeout(tr.timer);
+      tr.timer = setTimeout(pumpTrQueue, Math.max(50, nextAt - now));
+    }
     return;
   }
-  tr.queue.shift();
-  if (job.msg.text || !srEnabled()){
+  var job = tr.queue.splice(idx, 1)[0];
+  if (!srEnabled()){
     job.msg._trPending = false;
     renderHistory();
     pumpTrQueue();
@@ -1055,12 +1177,15 @@ function pumpTrQueue(){
   transcribeSamples(job.samples).then(function(text){
     tr.active = null;
     job.msg._trPending = false;
-    if (text){
-      applyTranscript(job.msg.id, text, job.msg.name);
-      if (job.msg._mine){
-        publish("text", { type:"transcript", id:job.msg.id, from:state.myId,
-          name:state.name, text:text, ts:Date.now() }, { qos:1 });
-      }
+    if (!srEnabled()){ renderHistory(); pumpTrQueue(); return; }
+    /* Solo sustituye al texto que ya hay si es más completo. Quien lo
+       consigue lo comparte con la sala, hable quien hable: así, si el
+       móvil de quien habla no pudo, el de quien escucha lo rescata. */
+    var best = betterText(text, job.msg.text);
+    if (best && best !== job.msg.text){
+      applyTranscript(job.msg.id, best, job.msg.name);
+      publishTranscript({ type:"transcript", id:job.msg.id, from:state.myId,
+        name:job.msg.name, text:best, ts:Date.now() });
     } else renderHistory();
     pumpTrQueue();
   });
@@ -1084,7 +1209,12 @@ function applyTranscript(id, text, name){
   for (var i = 0; i < state.history.length; i++){
     if (state.history[i].id === id){ msg = state.history[i]; break; }
   }
-  if (!msg){ state.pendingTexts[id] = text; return; }
+  if (!msg){
+    /* Puede llegar antes que la voz: se guarda el más completo. */
+    state.pendingTexts[id] = betterText(text, state.pendingTexts[id]);
+    return;
+  }
+  if (wordCount(text) < wordCount(msg.text)) return; /* nunca empeorar el texto */
   msg._trPending = false;
   if (msg.text !== text){ msg.text = text; renderHistory(); }
   var playingThis = state.current && state.current.msg && state.current.msg.id === id;
@@ -1377,10 +1507,10 @@ $("copyCodeBtn").addEventListener("click", function(){
 });
 $("headsetToggle").addEventListener("change", function(){ setHeadset(this.checked); });
 $("micBtn").addEventListener("click", activateMic);
-$("trBtn").addEventListener("click", function(){ loadTranscriber(); });
+$("trBtn").addEventListener("click", function(){ state.tr.loadRetries = 0; loadTranscriber(); });
 $("srToggle").addEventListener("change", function(){
   if (this.checked) loadTranscriber();
-  else { abortLiveTranscription(); clearTrQueue(); }
+  else { abortLiveTranscription(); clearTrQueue(); clearTimeout(state.tr.retryTimer); }
   refreshSrStatus();
 });
 ["pointerup","touchend","keydown"].forEach(function(ev){ document.addEventListener(ev, wakeAudio, true); });
