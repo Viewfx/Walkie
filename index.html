@@ -98,16 +98,31 @@
   @keyframes blink{ from{opacity:.35} to{opacity:1} }
 
   .screen{
-    margin:16px 0 6px; background:#0a0f14; border:1px solid #2b3742; border-radius:18px;
-    padding:18px; min-height:132px; display:flex; flex-direction:column; justify-content:center;
+    margin:16px 0 6px; background:#000; border:1px solid #2b3742; border-radius:18px;
+    padding:20px; min-height:168px; display:flex; flex-direction:column; justify-content:center;
     box-shadow:inset 0 0 30px rgba(0,0,0,.55);
   }
   .screen .who{ font-family:"IBM Plex Mono",monospace; font-size:13px; letter-spacing:.12em;
-    text-transform:uppercase; color:var(--teal); margin-bottom:8px; }
+    text-transform:uppercase; color:var(--teal); margin-bottom:10px; }
   .screen .who.rec{ color:var(--orange); }
-  .screen .txt{ font-size:clamp(26px,6.4vw,38px); font-weight:700; line-height:1.22; color:#fff;
-    overflow-wrap:break-word; }
-  .screen .txt.placeholder{ color:#5d6d79; font-weight:500; font-size:clamp(20px,5vw,26px); }
+  /* Subtítulo automático: texto muy grande, amarillo sobre negro, como en la tele */
+  .screen .txt{ font-size:clamp(32px,8.4vw,48px); font-weight:900; line-height:1.18; color:#ffd60a;
+    overflow-wrap:break-word; text-shadow:0 2px 0 rgba(0,0,0,.6); }
+  .screen .txt.placeholder{ color:#7d8b96; font-weight:500; font-size:clamp(20px,5vw,26px); text-shadow:none; }
+
+  #createWrap{ overflow:hidden; max-height:220px; opacity:1;
+    transition:max-height .28s ease, opacity .2s ease, margin .28s ease; }
+  #createWrap.gone{ max-height:0; opacity:0; margin:0; pointer-events:none; }
+  #joinBtn.ready{ background:var(--orange); color:#fff; box-shadow:0 6px 0 var(--orange-dark); }
+  #joinBtn.ready:active{ box-shadow:0 2px 0 var(--orange-dark); }
+
+  #soundBtn{
+    width:100%; margin:14px 0 0; border:0; border-radius:14px; padding:16px 18px;
+    background:var(--amber); color:#231600; font-weight:900; font-size:18px; line-height:1.3;
+    box-shadow:0 6px 0 #b9821c; animation:soundPulse 1.1s ease-in-out infinite alternate;
+  }
+  #soundBtn:active{ transform:translateY(4px); box-shadow:0 2px 0 #b9821c; }
+  @keyframes soundPulse{ from{ filter:brightness(1); } to{ filter:brightness(1.14); } }
 
   .ptt-zone{ display:flex; flex-direction:column; align-items:center; padding:20px 0 8px; }
   #ptt{
@@ -144,6 +159,28 @@
     background:#2a2113; border:1px solid #6b5216; color:#ffd98a; display:none;
   }
   .toast.show{ display:block; }
+
+  /* Aviso de micrófono: aparece solo si este navegador no lo deja usar aquí */
+  .mic-warn{
+    margin:16px 0 0; border-radius:14px; padding:16px; line-height:1.5; font-size:15px;
+    background:#2a1410; border:1px solid #8a3a24; color:#ffd9cc;
+  }
+  .mic-warn b{ color:#fff; }
+  .mic-warn .addr{ font-family:"IBM Plex Mono",monospace; font-weight:700; color:var(--amber);
+    overflow-wrap:anywhere; }
+  .mic-warn .diag{ display:block; margin-top:10px; font-family:"IBM Plex Mono",monospace;
+    font-size:12px; color:#d8a894; overflow-wrap:anywhere; }
+  .mic-warn a.btn{ display:block; text-align:center; text-decoration:none; margin-top:12px; }
+  #micBtn{
+    width:100%; margin:14px 0 0; border:0; border-radius:14px; padding:15px 18px;
+    background:#26313b; color:var(--panel-ink); font-weight:900; font-size:17px; line-height:1.3;
+    box-shadow:0 6px 0 #131a20;
+  }
+  #micBtn:active{ transform:translateY(4px); box-shadow:0 2px 0 #131a20; }
+  #micBtn.ok{ background:#123528; color:#7fe7c4; box-shadow:0 6px 0 #0a2118; }
+  #micBtn small{ display:block; font-weight:700; font-size:13px; opacity:.85; margin-top:3px; }
+  .version{ margin:16px 0 0; color:var(--panel-muted); font-size:12px;
+    font-family:"IBM Plex Mono",monospace; }
 
   .cols{ display:grid; gap:18px; margin-top:18px; }
   @media (min-width:980px){ .cols{ grid-template-columns:1.15fr .85fr; align-items:start; } }
@@ -182,9 +219,10 @@
       <input type="text" id="nameInput" autocomplete="name" maxlength="24" placeholder="Ej.: Sergio" />
     </label>
 
-    <button class="btn" id="createBtn" style="width:100%">Crear sala nueva</button>
-
-    <div class="or">o entra con un código</div>
+    <div id="createWrap">
+      <button class="btn" id="createBtn" style="width:100%">Crear sala nueva</button>
+      <div class="or">o entra con un código</div>
+    </div>
 
     <label class="field"><span>Código de sala</span>
       <input type="text" id="codeInput" maxlength="5" autocapitalize="characters" autocomplete="off"
@@ -194,7 +232,9 @@
 
     <p class="note">La voz viaja por un <strong>servicio público gratuito</strong> (MQTT), porque GitHub Pages no tiene servidor.
       Quien tenga el código puede entrar y escuchar: úsalo con tu equipo y no digas datos sensibles.</p>
+    <div class="mic-warn hidden" id="micWarn" role="alert"></div>
     <div class="toast" id="joinToast" role="alert"></div>
+    <p class="version">Versión 27/12/2026 · micrófono iPhone y Android</p>
   </section>
 
   <!-- ======== SALA ======== -->
@@ -214,8 +254,13 @@
 
     <div class="screen" aria-live="polite">
       <div class="who" id="screenWho">En espera</div>
-      <div class="txt placeholder" id="screenTxt">Mantén pulsado el botón naranja y habla. Lo que digan los demás sonará solo y se leerá aquí en grande.</div>
+      <div class="txt placeholder" id="screenTxt">Mantén pulsado el botón naranja y habla. Lo que digan los demás sonará solo y se leerá aquí en grande, como subtítulos.</div>
     </div>
+
+    <button id="micBtn" type="button">Activar micrófono<small>Tócalo una vez y acepta el permiso; después mantén pulsado HABLAR.</small></button>
+
+    <button id="soundBtn" class="hidden" type="button">Toca aquí para activar el sonido<br /><small style="font-weight:700">El iPhone lo exige una vez; después los mensajes suenan solos.</small></button>
+    <div class="mic-warn hidden" id="micWarnRoom" role="alert"></div>
 
     <div class="ptt-zone">
       <button id="ptt" type="button" aria-label="Mantener pulsado para hablar">HABLAR<small>mantén pulsado</small></button>
@@ -226,7 +271,7 @@
     <div class="toggles">
       <label class="toggle">
         <input type="checkbox" id="transcriptToggle" checked />
-        <span><b>Transcripción en texto grande</b><span>Tu voz se escribe en español en directo, en tu pantalla y en la de los demás.</span></span>
+        <span><b>Subtítulos automáticos en texto grande</b><span>Tu voz se transcribe en español en directo y aparece como subtítulo grande en tu pantalla y en la de los demás.</span></span>
       </label>
       <label class="toggle">
         <input type="checkbox" id="headsetToggle" />
@@ -254,13 +299,18 @@
         <li>Ve a <b>Settings → Pages</b>, elige la rama <code>main</code> y guarda.</li>
         <li>En un minuto tendrás tu dirección <code>tuusuario.github.io/walkie</code>. Compártela por WhatsApp y que cada uno entre con el código de sala.</li>
       </ol>
-      <p>Importante: ábrelo desde esa dirección <code>https</code>, no desde el archivo suelto, o el navegador no dejará usar el micrófono.</p>
+      <p>Importante: ábrelo desde esa dirección <code>https</code> <b>directamente en Safari (iPhone) o Chrome (Android)</b>,
+         no desde el archivo suelto ni desde el navegador interno de WhatsApp, Instagram u otra app:
+         dentro de esas apps el micrófono puede estar bloqueado aunque la dirección sea https.
+         Si ya lo tenías subido, sustituye el <code>index.html</code> del repositorio por este, espera un minuto
+         y cierra y vuelve a abrir la pestaña para que no cargue la versión guardada.</p>
       <button class="btn" id="downloadBtn" type="button" style="width:100%">Descargar index.html para GitHub</button>
     </section>
   </div>
 </main>
 
 <audio id="silentLoop" loop playsinline preload="auto" class="hidden"></audio>
+<audio id="player" playsinline preload="auto" class="hidden"></audio>
 
 <script>
 "use strict";
@@ -284,12 +334,100 @@ var TOPIC_ROOT = "walkie-intercom-sergio/v1/";
 var state = {
   client:null, brokerIdx:0, connected:false, everConnected:false,
   room:"", name:"", myId:"u" + Math.random().toString(36).slice(2,10),
-  people:{}, seen:{}, history:[], playQueue:[], playing:false,
-  micStream:null, audioCtx:null, source:null, processor:null, analyser:null,
+  people:{}, speaking:{}, seen:{}, history:[], playQueue:[], playing:false,
+  micStream:null, micPromise:null, micReady:false, audioCtx:null,
+  source:null, processor:null, analyser:null,
   recording:false, recChunks:[], recStartedAt:0, recTimer:null, recId:"",
-  recognition:null, finalText:"", interimText:"", lastLiveSent:0,
-  headsetOn:false, connectTimer:null, heartbeat:null, leaving:false
+  recognition:null, finalText:"", interimText:"", lastLiveSent:0, recogDead:false,
+  headsetOn:false, connectTimer:null, heartbeat:null, leaving:false,
+  wantRecord:false, pressToken:0, soundBlocked:false, primed:false,
+  tailTimer:null, wakeLock:null, currentPlay:null, recogWarned:false
 };
+var GITHUB_URL = "https://viewfx.github.io/Walkie/";
+
+/* ---------- Entorno: por qué un iPhone puede bloquear el micro en https ----------
+   En Safari de verdad, una dirección https siempre ofrece el micrófono.
+   Si no aparece, casi siempre es porque la página se ha abierto dentro del
+   navegador interno de otra app (WhatsApp, Instagram, Muse…): esa vista
+   puede no tener permiso de micrófono aunque la dirección sea https.
+   También puede ser un archivo suelto (file:) o una dirección sin https. */
+function micEnv(){
+  var ua = navigator.userAgent || "";
+  var ios = /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  var android = /Android/.test(ua);
+  var standalone = !!navigator.standalone ||
+    (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  var namedApp = /FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Telegram|MicroMessenger|Snapchat|TikTok|musical_ly|LinkedInApp|Twitter|Line\/|GSA\/|; wv\)/.test(ua);
+  /* Safari de iPhone lleva «Version/» en su firma; Chrome/Firefox/Edge llevan
+     CriOS/FxiOS/EdgiOS. Un iPhone sin ninguna de esas marcas está dentro de
+     la vista interna de una app. */
+  var iosWebView = ios && !standalone &&
+    !/Version\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+  var legacy = navigator.getUserMedia || navigator.webkitGetUserMedia ||
+    navigator.mozGetUserMedia || navigator.msGetUserMedia;
+  return {
+    ios: ios, android: android, standalone: standalone,
+    inApp: namedApp || iosWebView,
+    secure: !!window.isSecureContext,
+    protocol: location.protocol,
+    hasModern: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
+    hasLegacy: !!legacy,
+    framed: window.top !== window.self
+  };
+}
+function micAvailable(){
+  var e = micEnv();
+  return e.hasModern || e.hasLegacy;
+}
+function micDiag(){
+  var e = micEnv();
+  return "Diagnóstico: " + (e.ios ? "iPhone" : e.android ? "Android" : "otro") +
+    " · " + e.protocol + " · contexto seguro: " + (e.secure ? "sí" : "no") +
+    " · micrófono en el navegador: " + (e.hasModern ? "sí" : e.hasLegacy ? "antiguo" : "no") +
+    " · dentro de una app: " + (e.inApp ? "sí" : "no") +
+    " · enmarcada: " + (e.framed ? "sí" : "no");
+}
+/* Aviso claro y accionable cuando este navegador no deja usar el micrófono.
+   En iPhone ofrece el salto a Safari (x-safari-https) y la dirección para
+   escribirla a mano si la app no deja salir. */
+function showMicWarn(){
+  var e = micEnv();
+  var html;
+  if (!e.secure || e.protocol === "file:"){
+    html = "<b>Aquí no se puede usar el micrófono.</b> La página está abierta " +
+      (e.protocol === "file:" ? "como archivo suelto" : "sin https") +
+      " y el navegador esconde el micrófono. Ábrela desde su dirección https en " +
+      (e.ios ? "Safari" : "Chrome") + ":<br /><span class=\"addr\">viewfx.github.io/Walkie</span>";
+  } else if (e.inApp){
+    html = "<b>Estás dentro del navegador de otra app</b> y esa vista no deja usar el micrófono, " +
+      "aunque la dirección sea https. Sal a " + (e.ios ? "Safari" : "Chrome") +
+      ": toca el botón de abajo o el menú <b>···</b> / Compartir de esta app y elige " +
+      "«Abrir en " + (e.ios ? "Safari" : "Chrome") + "». Si no aparece, escribe en " +
+      (e.ios ? "Safari" : "Chrome") + ":<br /><span class=\"addr\">viewfx.github.io/Walkie</span>";
+  } else {
+    html = "<b>Este navegador no ofrece micrófono a las páginas web.</b> Prueba en " +
+      (e.ios ? "Safari" : "Chrome") + " con esta dirección:<br />" +
+      "<span class=\"addr\">viewfx.github.io/Walkie</span>" +
+      (e.ios ? "<br />Si ya estás en Safari, revisa Ajustes → Apps → Safari → Micrófono: tiene que estar en «Preguntar» o «Permitir»." : "");
+  }
+  if (e.ios){
+    html += "<a class=\"btn\" href=\"x-safari-https://viewfx.github.io/Walkie/\">Abrir en Safari</a>";
+  } else if (e.android && e.inApp){
+    html += "<a class=\"btn\" href=\"" + GITHUB_URL + "\" target=\"_blank\" rel=\"noopener\">Abrir en Chrome</a>";
+  }
+  html += "<span class=\"diag\">" + esc(micDiag()) + "</span>";
+  ["micWarn", "micWarnRoom"].forEach(function(id){
+    var el = $(id);
+    if (el){ el.innerHTML = html; el.classList.remove("hidden"); }
+  });
+}
+function hideMicWarn(){
+  ["micWarn", "micWarnRoom"].forEach(function(id){
+    var el = $(id);
+    if (el) el.classList.add("hidden");
+  });
+}
 
 /* ---------------- Códec ADPCM (IMA) ---------------- */
 /*CODEC-START*/
@@ -367,8 +505,60 @@ function setStatus(txt, cls){
   $("statusTxt").textContent = txt;
   $("statusDot").className = "dot" + (cls ? " " + cls : "");
 }
+/* ---- Desbloqueo de sonido (clave en iPhone) ----
+   iOS solo deja sonar audio si antes ha sonado algo dentro de un gesto
+   del usuario. Al entrar en la sala (toque) cebamos el reproductor y el
+   AudioContext con un silencio; a partir de ahí los mensajes recibidos
+   pueden sonar solos. Si aun así iOS lo bloquea, se muestra el botón
+   «Toca aquí para activar el sonido» y el mensaje queda en cola. */
+function primeAudio(onlyCtx){
+  var ctx = ensureAudioCtx();
+  if (ctx){
+    if (ctx.state !== "running") ctx.resume().catch(function(){});
+    try{
+      var buf = ctx.createBuffer(1, 1, ctx.sampleRate);
+      var src = ctx.createBufferSource(); src.buffer = buf;
+      src.connect(ctx.destination); src.start(0);
+    }catch(e){}
+  }
+  /* Cebamos el reproductor solo al entrar en la sala o al activar el sonido:
+     reproducir un <audio> justo antes de transcribir puede dejar muda la
+     transcripción en iPhone (fallo conocido de Safari). */
+  if (onlyCtx) return;
+  var player = $("player");
+  if (player && !state.playing){
+    if (!player.src) player.src = silentWavUri();
+    var p = player.play();
+    if (p && p.then) p.then(function(){
+      state.primed = true;
+      if (!state.playing) player.pause();
+    }).catch(function(){ /* se reintentará en el siguiente toque */ });
+  }
+}
+/* La pantalla no se apaga en la sala: con el móvil bloqueado no puede sonar nada */
+function keepAwake(on){
+  if (!on){
+    if (state.wakeLock){ state.wakeLock.release().catch(function(){}); state.wakeLock = null; }
+    return;
+  }
+  if (!navigator.wakeLock || document.visibilityState !== "visible") return;
+  if (state.wakeLock && !state.wakeLock.released) return;
+  navigator.wakeLock.request("screen").then(function(lock){
+    if (state.leaving || !state.room) lock.release().catch(function(){}); else state.wakeLock = lock;
+  }).catch(function(){});
+}
+function setAudioSession(type){
+  /* iPhone: «playback» suena por el altavoz aunque esté en silencio;
+     «play-and-record» se pone antes de abrir el micrófono. */
+  try{ if (navigator.audioSession) navigator.audioSession.type = type; }catch(e){}
+}
+function showSoundBlocked(blocked){
+  state.soundBlocked = blocked;
+  $("soundBtn").classList.toggle("hidden", !blocked);
+}
 function beep(freq, ms, when, vol){
   if (!state.audioCtx) return;
+  if (state.audioCtx.state !== "running") state.audioCtx.resume();
   var ctx = state.audioCtx, t0 = ctx.currentTime + (when||0);
   var o = ctx.createOscillator(), g = ctx.createGain();
   o.type = "sine"; o.frequency.value = freq;
@@ -396,17 +586,36 @@ function enterRoom(code){
   $("roomView").classList.remove("hidden");
   $("historyCard").classList.remove("hidden");
   renderPeople();
-  ensureAudioCtx(); /* gesto del usuario: desbloquea el sonido en iPhone */
+  primeAudio(); /* gesto del usuario: desbloquea el sonido en iPhone para que los mensajes suenen solos */
+  keepAwake(true);
+  if (!micAvailable()){
+    /* Avisar ya, sin esperar a que mantenga pulsado HABLAR */
+    showMicWarn();
+    setMicBtn(false);
+  } else {
+    hideMicWarn();
+    if (!(window.SpeechRecognition || window.webkitSpeechRecognition)){
+      toast("roomToast","Este navegador no transcribe la voz: tus mensajes llegarán sin subtítulo. Los subtítulos de los demás sí los verás si ellos usan Safari o Chrome.");
+    }
+  }
   connectBroker(0);
   window.scrollTo(0,0);
 }
 function leaveRoom(){
   state.leaving = true;
+  state.wantRecord = false;
+  clearTimeout(state.tailTimer); state.tailTimer = null;
   if (state.recording) stopRecording(true);
+  stopRecognition();
+  releaseMic();
+  keepAwake(false);
+  showSoundBlocked(false);
+  if (state.currentPlay) state.currentPlay.stop();
   publishPresence(true);
   clearInterval(state.heartbeat);
   if (state.client){ try{ state.client.end(true); }catch(e){} state.client = null; }
-  state.connected = false; state.people = {}; state.playQueue = [];
+  state.connected = false; state.people = {}; state.speaking = {}; state.playQueue = [];
+  state.room = "";
   setHeadset(false); $("headsetToggle").checked = false;
   $("roomView").classList.add("hidden");
   $("historyCard").classList.add("hidden");
@@ -480,10 +689,17 @@ function onMessage(t, payload){
   if (!msg || msg.from === state.myId) return;
   if (t.slice(-5) === "/live"){
     markSpeaking(msg.from, true);
-    if (msg.text) setScreen(msg.name + " está hablando", msg.text);
-    else setScreen(msg.name + " está hablando…", "…", { placeholder:true });
+    var talking = msg.name + " está hablando";
+    if (!state.playing && !state.recording){
+      if (msg.text) setScreen(talking, msg.text);
+      else setScreen(talking + "…", "…", { placeholder:true });
+    }
     clearTimeout(state._speakT);
-    state._speakT = setTimeout(function(){ markSpeaking(msg.from, false); }, 4000);
+    state._speakT = setTimeout(function(){ /* soltó sin enviar nada */
+      markSpeaking(msg.from, false);
+      if ($("screenWho").textContent.indexOf(talking) === 0 && !state.playing && !state.recording)
+        setScreen("En espera", "Mantén pulsado el botón naranja y habla.", { placeholder:true });
+    }, 4500);
     return;
   }
   if (t.slice(-6) === "/voice" && msg.type === "voice"){
@@ -508,10 +724,12 @@ function renderPeople(){
   $("people").innerHTML = ids.map(function(id){
     var p = state.people[id];
     var name = id === state.myId ? state.name + " (tú)" : (p ? p.name : "…");
-    return '<span class="chip" data-id="' + esc(id) + '"><i></i>' + esc(name) + "</span>";
+    return '<span class="chip' + (state.speaking[id] ? " speaking" : "") +
+      '" data-id="' + esc(id) + '"><i></i>' + esc(name) + "</span>";
   }).join("") || '<span class="chip"><i></i>' + esc(state.name) + " (tú)</span>";
 }
 function markSpeaking(id, on){
+  state.speaking[id] = !!on;
   var chip = document.querySelector('.chip[data-id="' + id + '"]');
   if (chip) chip.classList.toggle("speaking", !!on);
 }
@@ -520,21 +738,91 @@ function markSpeaking(id, on){
 function ensureAudioCtx(){
   if (!state.audioCtx){
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) state.audioCtx = new AC();
+    if (AC){
+      setAudioSession("playback");
+      state.audioCtx = new AC();
+      state.audioCtx.onstatechange = function(){
+        if (state.audioCtx.state === "running") pumpQueue();
+      };
+    }
   }
-  if (state.audioCtx && state.audioCtx.state === "suspended") state.audioCtx.resume();
+  /* iPhone usa además el estado "interrupted" (llamada, pantalla bloqueada…) */
+  if (state.audioCtx && state.audioCtx.state !== "running")
+    state.audioCtx.resume().catch(function(){});
   return state.audioCtx;
+}
+/* Pide el micrófono por el camino moderno y, si el navegador es antiguo,
+   por el antiguo. Si las opciones de limpieza de ruido dan error en algún
+   móvil, se reintenta pidiendo el micrófono a secas. */
+function requestMicStream(){
+  var detailed = { audio: { echoCancellation:true, noiseSuppression:true, autoGainControl:true } };
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia){
+    return navigator.mediaDevices.getUserMedia(detailed).catch(function(err){
+      var name = err && err.name;
+      if (name === "OverconstrainedError" || name === "NotReadableError" ||
+          name === "AbortError" || name === "TypeError"){
+        return navigator.mediaDevices.getUserMedia({ audio:true });
+      }
+      throw err;
+    });
+  }
+  var legacy = navigator.getUserMedia || navigator.webkitGetUserMedia ||
+    navigator.mozGetUserMedia || navigator.msGetUserMedia;
+  if (legacy){
+    return new Promise(function(resolve, reject){
+      legacy.call(navigator, detailed, resolve, function(){
+        legacy.call(navigator, { audio:true }, resolve, reject);
+      });
+    });
+  }
+  var e = new Error("Sin micrófono en este navegador");
+  e.name = "NotSupportedError";
+  return Promise.reject(e);
+}
+function micErrorMessage(err){
+  var env = micEnv(), name = (err && err.name) || "Error";
+  var tail = " (" + name + ")";
+  if (name === "NotSupportedError") return null; /* se muestra el aviso grande */
+  if (name === "NotAllowedError" || name === "SecurityError"){
+    if (env.inApp)
+      return "La app desde la que has abierto la página no deja usar el micrófono. Ábrela en " +
+        (env.ios ? "Safari" : "Chrome") + " escribiendo viewfx.github.io/Walkie" + tail;
+    if (env.ios)
+      return "Safari no ha dado permiso al micrófono. Toca el menú de la barra de direcciones → " +
+        "Ajustes del sitio web → Micrófono → Permitir. Y en Ajustes → Apps → Safari → Micrófono, " +
+        "déjalo en «Preguntar» o «Permitir». Después toca «Activar micrófono»." + tail;
+    return "Chrome no ha dado permiso al micrófono. Toca el candado de la barra de direcciones → " +
+      "Permisos → Micrófono → Permitir. Después toca «Activar micrófono»." + tail;
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError")
+    return "No se encuentra micrófono. Si llevas auriculares, comprueba que están bien conectados o prueba sin ellos." + tail;
+  if (name === "NotReadableError" || name === "AbortError" || name === "TrackStartError")
+    return "El micrófono está ocupado por otra app o una llamada. Ciérrala y vuelve a tocar «Activar micrófono»." + tail;
+  return "No se ha podido abrir el micrófono. Cierra y vuelve a abrir la página en " +
+    (env.ios ? "Safari" : "Chrome") + " y toca «Activar micrófono»." + tail;
+}
+function setMicBtn(ok){
+  var btn = $("micBtn");
+  if (!btn) return;
+  btn.classList.toggle("ok", !!ok);
+  btn.innerHTML = ok
+    ? "Micrófono activado ✓<small>Permiso concedido. Mantén pulsado HABLAR para hablar.</small>"
+    : "Activar micrófono<small>Tócalo una vez y acepta el permiso; después mantén pulsado HABLAR.</small>";
 }
 function ensureMic(){
   if (state.micStream && state.micStream.active) return Promise.resolve(true);
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-    toast("roomToast","Este navegador no deja usar el micrófono aquí. Abre la página desde su dirección https (GitHub Pages) en Safari o Chrome.");
+  if (state.micPromise) return state.micPromise;
+  if (!micAvailable()){
+    showMicWarn();
+    setMicBtn(false);
     return Promise.resolve(false);
   }
-  return navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation:true, noiseSuppression:true, autoGainControl:true }
-  }).then(function(stream){
+  setAudioSession("play-and-record"); /* antes de capturar, clave en iPhone */
+  state.micPromise = requestMicStream().then(function(stream){
     state.micStream = stream;
+    state.micReady = true;
+    hideMicWarn();
+    setMicBtn(true);
     var ctx = ensureAudioCtx();
     state.source = ctx.createMediaStreamSource(stream);
     state.processor = ctx.createScriptProcessor(4096, 1, 1);
@@ -546,27 +834,72 @@ function ensureMic(){
     state.source.connect(state.processor);
     state.processor.connect(mute); mute.connect(ctx.destination);
     return true;
-  }).catch(function(){
-    toast("roomToast","No has dado permiso al micrófono. Actívalo en los ajustes del navegador para esta página y vuelve a intentarlo.");
+  }).catch(function(err){
+    setAudioSession("playback");
+    state.micReady = false;
+    setMicBtn(false);
+    var msg = micErrorMessage(err);
+    if (msg) toast(state.room ? "roomToast" : "joinToast", msg);
+    else showMicWarn();
     return false;
+  }).then(function(ok){ state.micPromise = null; return ok; });
+  return state.micPromise;
+}
+/* Botón «Activar micrófono»: pide el permiso en un toque claro, sin tener
+   que mantener pulsado HABLAR mientras sale el aviso del sistema. Al
+   concederlo se suelta el micrófono para que el altavoz suene fuerte;
+   el permiso ya queda dado para esta visita. */
+function activateMic(){
+  primeAudio(true);
+  ensureMic().then(function(ok){
+    if (ok && !state.recording && !state.wantRecord){
+      releaseMic();
+      setScreen("Micrófono listo", "Mantén pulsado el botón naranja mientras hablas y suelta al terminar.",
+        { placeholder:true });
+      beep(1175, 80, 0, 0.08);
+    }
   });
+}
+/* Soltar el micrófono al terminar de grabar: en iPhone, mientras el micro
+   está abierto el sonido sale por el auricular de la oreja, bajísimo, y la
+   reproducción automática puede quedarse bloqueada. Al cerrarlo, el altavoz
+   vuelve a sonar fuerte y los mensajes recibidos suenan solos. */
+function releaseMic(){
+  if (state.micStream){
+    state.micStream.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} });
+    state.micStream = null;
+  }
+  if (state.source){ try{ state.source.disconnect(); }catch(e){} state.source = null; }
+  if (state.processor){ try{ state.processor.disconnect(); }catch(e){} state.processor = null; }
+  setAudioSession("playback"); /* altavoz otra vez, y suena aunque esté en silencio */
 }
 function processRecording(){
   var ctx = state.audioCtx, total = 0, i;
   state.recChunks.forEach(function(c){ total += c.length; });
   var raw = new Float32Array(total), off = 0;
   state.recChunks.forEach(function(c){ raw.set(c, off); off += c.length; });
-  /* Filtro paso-alto suave (quita golpes y zumbidos graves) */
-  var hp = new Float32Array(total), prevIn = 0, prevOut = 0, a = 0.96;
+  /* Paso-alto a 80 Hz: quita golpes y zumbidos sin adelgazar la voz */
+  var hp = new Float32Array(total), prevIn = 0, prevOut = 0;
+  var a = 1 / (1 + 2*Math.PI*80/ctx.sampleRate);
   for (i=0;i<total;i++){ var y = a*(prevOut + raw[i] - prevIn); hp[i] = y; prevIn = raw[i]; prevOut = y; }
-  /* Remuestreo a 16 kHz promediando (antialias sencillo) */
+  /* Remuestreo a 16 kHz con filtro sinc: conserva mejor las consonantes,
+     igual venga de un iPhone a 48 kHz que de un Android a 44,1 kHz */
   var ratio = ctx.sampleRate / SAMPLE_RATE;
   var outLen = Math.floor(total / ratio);
   var out = new Float32Array(outLen), peak = 0;
+  var cut = Math.min(1, 1/ratio) * 0.94, half = Math.ceil(12 * Math.max(1, ratio)), RES = 256;
+  var kernel = new Float32Array(half*RES + 1);
+  for (i=0;i<kernel.length;i++){
+    var x = i/RES, p = Math.PI*x*cut;
+    kernel[i] = (i ? Math.sin(p)/p : 1) * (0.5 + 0.5*Math.cos(Math.PI*x/half));
+  }
   for (i=0;i<outLen;i++){
-    var start = Math.floor(i*ratio), end = Math.min(total, Math.floor((i+1)*ratio));
-    var sum = 0; for (var j=start;j<end;j++) sum += hp[j];
-    out[i] = sum / Math.max(1, end-start);
+    var c = i*ratio, end = Math.min(total-1, Math.floor(c+half)), sum = 0, weight = 0;
+    for (var j=Math.max(0, Math.ceil(c-half)); j<=end; j++){
+      var k = kernel[Math.round(Math.abs(j-c)*RES)];
+      sum += hp[j]*k; weight += k;
+    }
+    out[i] = weight ? sum / weight : 0;
     var abs = Math.abs(out[i]); if (abs > peak) peak = abs;
   }
   /* Normaliza el volumen para que se oiga parecido en todos los móviles */
@@ -574,26 +907,37 @@ function processRecording(){
     var gain = Math.min(4, 0.89 / peak);
     for (i=0;i<outLen;i++) out[i] = Math.max(-1, Math.min(1, out[i]*gain));
   }
-  return { samples: out, seconds: outLen / SAMPLE_RATE };
+  return { samples: out, seconds: outLen / SAMPLE_RATE, peak: peak };
 }
 
 /* ---------------- Transcripción ---------------- */
 function startRecognition(){
-  state.finalText = ""; state.interimText = "";
+  state.finalText = ""; state.interimText = ""; state.recogDead = false;
   if (!$("transcriptToggle").checked) return;
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return;
   try{
+    /* Instancia nueva en cada grabación y con el micrófono ya abierto:
+       en iPhone, reutilizar el reconocedor tras reproducir audio o
+       arrancarlo antes que el micrófono lo deja mudo. En iPhone además
+       funciona mejor frase a frase (continuous=false) reiniciando al
+       terminar cada una; en Android Chrome, continuo. */
     var rec = new SR();
-    rec.lang = "es-ES"; rec.continuous = true; rec.interimResults = true;
+    rec.lang = "es-ES";
+    rec.continuous = !micEnv().ios;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
     rec.onresult = function(e){
       var interim = "";
       for (var i=e.resultIndex;i<e.results.length;i++){
-        if (e.results[i].isFinal) state.finalText += e.results[i][0].transcript;
+        if (e.results[i].isFinal){
+          var piece = e.results[i][0].transcript.trim();
+          if (piece) state.finalText += (state.finalText ? " " : "") + piece;
+        }
         else interim += e.results[i][0].transcript;
       }
       state.interimText = interim;
-      var text = (state.finalText + interim).trim();
+      var text = (state.finalText + (interim ? " " + interim.trim() : "")).trim();
       if (text) setScreen("Tú · transcribiendo", text, { rec:true });
       var now = Date.now();
       if (now - state.lastLiveSent > 300){
@@ -601,10 +945,22 @@ function startRecognition(){
         publish("live", { from:state.myId, name:state.name, text:text, ts:now }, { qos:0 });
       }
     };
-    rec.onerror = function(){};
+    rec.onerror = function(e){
+      if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")){
+        state.recogDead = true;
+        if (!state.recogWarned){
+          state.recogWarned = true;
+          toast("roomToast","Este navegador no deja transcribir aquí (en iPhone hace falta Safari y Siri activado). Tu voz se envía igual, sin subtítulo.");
+        }
+      }
+    };
     rec.onend = function(){
-      if (state.recording && state.recognition === rec){
-        try{ rec.start(); }catch(e){}
+      if (state.recording && state.recognition === rec && !state.recogDead){
+        setTimeout(function(){
+          if (state.recording && state.recognition === rec){
+            try{ rec.start(); }catch(e){}
+          }
+        }, 250);
       }
     };
     state.recognition = rec;
@@ -618,7 +974,8 @@ function stopRecognition(){
     var done = false;
     var finish = function(){
       if (done) return; done = true;
-      resolve((state.finalText + state.interimText).trim());
+      resolve((state.finalText +
+        (state.interimText ? " " + state.interimText.trim() : "")).trim());
     };
     rec.onend = finish;
     try{ rec.stop(); }catch(e){ finish(); }
@@ -627,11 +984,25 @@ function stopRecognition(){
 }
 
 /* ---------------- Grabar y enviar ---------------- */
+function publishLive(text){
+  publish("live", { from:state.myId, name:state.name, text:text || "", ts:Date.now() }, { qos:0 });
+}
 function startRecording(){
-  if (state.recording) return;
-  ensureAudioCtx();
+  if (state.recording || state.wantRecord) return;
+  state.wantRecord = true;
+  var token = ++state.pressToken;
+  primeAudio(true); /* solo AudioContext: nada de <audio> antes de transcribir */
+  if (!state.micStream) setScreen("Tú", "Preparando micrófono…", { rec:true, placeholder:true });
   ensureMic().then(function(ok){
-    if (!ok || state.recording) return;
+    if (!ok){ state.wantRecord = false; return; }
+    if (token !== state.pressToken || !state.wantRecord){
+      /* Soltó el botón antes de que el micro estuviera listo (p. ej. para
+         aceptar el permiso): no grabar, pero el permiso ya queda dado. */
+      releaseMic();
+      if (!state.playing) setScreen("Micrófono listo",
+        "Mantén pulsado el botón mientras hablas y suelta al terminar.", { placeholder:true });
+      return;
+    }
     state.recording = true;
     state.recChunks = [];
     state.recId = state.myId + "-" + Date.now();
@@ -640,44 +1011,68 @@ function startRecording(){
     btn.classList.add("rec");
     btn.innerHTML = "GRABANDO<small>suelta para enviar</small>";
     setScreen("Tú · grabando", "Habla ahora…", { rec:true, placeholder:true });
-    publish("live", { from:state.myId, name:state.name, text:"", ts:Date.now() }, { qos:0 });
-    startRecognition();
+    publishLive("");
+    beep(1175, 80, 0, 0.08); /* pitido de «habla ahora», antes de transcribir */
+    startRecognition(); /* micrófono ya abierto: en iPhone este orden importa */
     vibrate(30);
+    var liveAt = Date.now();
     clearInterval(state.recTimer);
     state.recTimer = setInterval(function(){
       var elapsed = (Date.now() - state.recStartedAt) / 1000;
       $("recFill").style.width = Math.min(100, elapsed / MAX_SECONDS * 100) + "%";
+      if (Date.now() - liveAt > 2500){ liveAt = Date.now(); publishLive(
+        (state.finalText + (state.interimText ? " " + state.interimText.trim() : "")).trim()); }
       if (elapsed >= MAX_SECONDS) stopRecording(false);
     }, 100);
   });
 }
 function stopRecording(discard){
+  state.wantRecord = false;
+  state.pressToken++;
   if (!state.recording) return;
-  state.recording = false;
+  if (state.tailTimer && !discard) return; /* ya está cerrando */
+  var elapsed = (Date.now() - state.recStartedAt) / 1000;
   clearInterval(state.recTimer);
   $("recFill").style.width = "0";
   var btn = $("ptt");
   btn.classList.remove("rec");
   btn.innerHTML = "HABLAR<small>mantén pulsado</small>";
-  var elapsed = (Date.now() - state.recStartedAt) / 1000;
-  if (discard){ stopRecognition(); return; }
+  clearTimeout(state.tailTimer); state.tailTimer = null;
+  if (discard || elapsed < 0.4) return finalizeRecording(discard, elapsed);
+  /* Se suele soltar mientras suena la última sílaba: graba un pelín más */
+  state.tailTimer = setTimeout(function(){
+    state.tailTimer = null;
+    finalizeRecording(false, elapsed);
+  }, 300);
+}
+function finalizeRecording(discard, elapsed){
+  state.recording = false;
+  if (discard){ stopRecognition(); releaseMic(); return; }
   if (elapsed < 0.4){
-    stopRecognition();
+    stopRecognition(); releaseMic();
     setScreen("En espera", "Mantén pulsado el botón mientras hablas y suelta al terminar.", { placeholder:true });
+    pumpQueue();
     return;
   }
   var processed = processRecording();
+  releaseMic(); /* altavoz libre otra vez: lo que llegue sonará solo y fuerte */
   stopRecognition().then(function(transcript){
-    var bytes = adpcmEncode(processed.samples);
+    if (processed.peak < 0.003 && !transcript){ /* grabación muda */
+      setScreen("No se ha oído nada", "Acércate al micrófono y repítelo.", { placeholder:true });
+      pumpQueue();
+      return;
+    }
     var msg = {
       v:1, type:"voice", id:state.recId, from:state.myId, name:state.name,
       ts:Date.now(), dur:Math.round(processed.seconds*10)/10,
       rate:SAMPLE_RATE, count:processed.samples.length,
-      codec:"adpcm", data:bytesToB64(bytes), transcript:transcript || ""
+      codec:"adpcm", data:bytesToB64(adpcmEncode(processed.samples)),
+      transcript:transcript || ""
     };
     if (!publish("voice", msg, { qos:1 })){
       toast("roomToast","Sin conexión: el mensaje no se ha enviado. Espera a que ponga «Conectado» y repítelo.");
       setScreen("No enviado", transcript || "Sin conexión en este momento.", { placeholder:!transcript });
+      setTimeout(pumpQueue, 600);
       return;
     }
     state.seen[msg.id] = true;
@@ -690,38 +1085,90 @@ function stopRecording(discard){
   });
 }
 function toggleRecording(){
-  if (state.recording) stopRecording(false); else startRecording();
+  if (state.recording || state.wantRecord) stopRecording(false); else startRecording();
 }
 
-/* ---------------- Reproducción ---------------- */
+/* ---------------- Reproducción automática ----------------
+   Se reproduce con un elemento <audio> (no WebAudio): en iPhone, una vez
+   cebado con el toque de entrar en la sala, el <audio> suena solo por el
+   altavoz; el WebAudio se quedaba suspendido y no sonaba nada. */
+function wavBlobUrl(samples, rate){
+  var n = samples.length, buf = new ArrayBuffer(44 + n*2), v = new DataView(buf);
+  function str(off, s){ for (var i=0;i<s.length;i++) v.setUint8(off+i, s.charCodeAt(i)); }
+  str(0,"RIFF"); v.setUint32(4, 36 + n*2, true); str(8,"WAVEfmt ");
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate*2,true);
+  v.setUint16(32,2,true); v.setUint16(34,16,true); str(36,"data"); v.setUint32(40,n*2,true);
+  for (var i=0;i<n;i++){
+    var s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i*2, Math.round(s * 32767), true);
+  }
+  return URL.createObjectURL(new Blob([buf], { type:"audio/wav" }));
+}
+/* Resuelve true si sonó, false si el navegador bloqueó la reproducción. */
 function playMessage(msg, btn){
-  var ctx = ensureAudioCtx();
-  if (!ctx) return Promise.resolve();
   return new Promise(function(resolve){
+    var player = $("player"), url = null, done = false;
+    function finish(ok){
+      if (done) return; done = true;
+      clearTimeout(watchdog);
+      player.onended = null; player.onerror = null;
+      if (state.currentPlay && state.currentPlay.msg === msg) state.currentPlay = null;
+      markPlaying();
+      if (url) setTimeout(function(){ URL.revokeObjectURL(url); }, 500);
+      resolve(ok);
+    }
+    /* Si algo se atasca, la cola sigue: ningún mensaje bloquea los demás. */
+    var watchdog = setTimeout(function(){ finish(true); }, ((msg.dur || 5) + 4) * 1000);
+    state.currentPlay = { msg:msg, stop:function(){
+      try{ player.pause(); }catch(e){}
+      finish(true);
+    }};
     try{
+      /* Con el micrófono abierto, iPhone manda el sonido al auricular de la
+         oreja, bajísimo. Si no estamos grabando, se suelta antes de sonar. */
+      if (!state.recording && state.micStream) releaseMic();
       var samples = adpcmDecode(b64ToBytes(msg.data), msg.count);
-      var buffer = ctx.createBuffer(1, samples.length, msg.rate || SAMPLE_RATE);
-      buffer.getChannelData(0).set(samples);
-      var src = ctx.createBufferSource(); src.buffer = buffer;
-      src.connect(ctx.destination);
-      if (btn) btn.classList.add("playing");
-      src.onended = function(){ if (btn) btn.classList.remove("playing"); resolve(); };
-      src.start();
-    }catch(e){ if (btn) btn.classList.remove("playing"); resolve(); }
+      url = wavBlobUrl(samples, msg.rate || SAMPLE_RATE);
+      player.src = url;
+      player.onended = function(){ finish(true); };
+      player.onerror = function(){ finish(true); };
+      markPlaying();
+      var p = player.play();
+      if (p && p.catch) p.catch(function(){ finish(false); });
+    }catch(e){ finish(true); }
+  });
+}
+function markPlaying(){
+  Array.prototype.forEach.call(document.querySelectorAll("#history .play"), function(btn){
+    var on = !!state.currentPlay &&
+      state.currentPlay.msg === state.history[Number(btn.getAttribute("data-i"))];
+    btn.classList.toggle("playing", on);
+    btn.textContent = on ? "■" : "▶";
   });
 }
 function pumpQueue(){
-  if (state.playing || state.recording || !state.playQueue.length) return;
+  if (state.playing || state.recording || state.soundBlocked || !state.playQueue.length) return;
   var msg = state.playQueue.shift();
   state.playing = true;
+  /* Subtítulo grande automático mientras suena el mensaje */
   setScreen(msg.name, msg.transcript || "Mensaje de voz (" + (msg.dur||"?") + " s).",
     { placeholder:!msg.transcript });
   beep(880, 90, 0, 0.1);
   vibrate(60);
   setTimeout(function(){
-    playMessage(msg).then(function(){
-      beep(660, 70, 0, 0.05); beep(990, 90, 0.09, 0.05);
+    playMessage(msg).then(function(ok){
       state.playing = false;
+      if (!ok){
+        /* iOS bloqueó el sonido: el mensaje vuelve a la cola y se pide un toque. */
+        state.playQueue.unshift(msg);
+        showSoundBlocked(true);
+        setScreen(msg.name, msg.transcript || "Mensaje de voz recibido.",
+          { placeholder:!msg.transcript });
+        return;
+      }
+      showSoundBlocked(false);
+      beep(660, 70, 0, 0.05); beep(990, 90, 0.09, 0.05);
       pumpQueue();
     });
   }, 160);
@@ -744,17 +1191,35 @@ function addHistory(msg, mine){
   }).join("");
   Array.prototype.forEach.call(box.querySelectorAll(".play"), function(btn){
     btn.addEventListener("click", function(){
-      ensureAudioCtx();
-      playMessage(state.history[Number(btn.getAttribute("data-i"))], btn);
+      primeAudio();
+      var m = state.history[Number(btn.getAttribute("data-i"))];
+      if (state.currentPlay && state.currentPlay.msg === m){
+        state.currentPlay.stop(); /* segundo toque: parar */
+        return;
+      }
+      if (state.currentPlay) state.currentPlay.stop();
+      setScreen(m.name, m.transcript || "Mensaje de voz (" + (m.dur||"?") + " s).",
+        { placeholder:!m.transcript });
+      state.playing = true;
+      playMessage(m, btn).then(function(ok){
+        state.playing = false;
+        if (!ok){ state.playQueue.unshift(m); showSoundBlocked(true); return; }
+        pumpQueue();
+      });
     });
   });
+  markPlaying();
 }
 
 /* ---------------- Botón del auricular con cable ----------------
    Se reproduce un silencio en bucle y se capturan las órdenes
    play/pausa del botón del micro mediante Media Session.      */
-function silentWavUri(){
-  var rate = 8000, n = rate, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+function silentWavUri(seconds){
+  /* Silencio largo en bucle: un bucle de 1 segundo a veces no basta para
+     que Android/iPhone consideren que hay algo sonando y den el botón
+     del auricular a esta página. */
+  var rate = 8000, n = rate * (seconds || 1);
+  var buf = new ArrayBuffer(44 + n), v = new DataView(buf);
   function str(off, s){ for (var i=0;i<s.length;i++) v.setUint8(off+i, s.charCodeAt(i)); }
   str(0,"RIFF"); v.setUint32(4, 36+n, true); str(8,"WAVEfmt ");
   v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
@@ -763,28 +1228,41 @@ function silentWavUri(){
   for (var i=0;i<n;i++) v.setUint8(44+i, 128);
   return URL.createObjectURL(new Blob([buf], { type:"audio/wav" }));
 }
+var HEADSET_ACTIONS = ["play","pause","stop","togglemicrophone"];
 function setHeadset(on){
   state.headsetOn = on;
   var audio = $("silentLoop");
   if (on){
-    if (!audio.src) audio.src = silentWavUri();
-    audio.play().catch(function(){});
+    if (!audio.src) audio.src = silentWavUri(30);
+    var p = audio.play();
+    if (p && p.catch) p.catch(function(){
+      toast("roomToast","Toca una vez la pantalla para que el botón del auricular pueda funcionar.");
+    });
     if ("mediaSession" in navigator){
       try{
         navigator.mediaSession.metadata = new MediaMetadata({ title:"Walkie Intercom", artist:"Sala " + state.room });
-        ["play","pause","stop"].forEach(function(action){
+        navigator.mediaSession.playbackState = "playing";
+      }catch(e){}
+      /* Cada acción por separado: si un navegador no conoce alguna
+         (p. ej. togglemicrophone), que no tumbe las demás. */
+      HEADSET_ACTIONS.forEach(function(action){
+        try{
           navigator.mediaSession.setActionHandler(action, function(){
-            audio.play().catch(function(){});
+            var q = audio.play(); if (q && q.catch) q.catch(function(){});
+            try{ navigator.mediaSession.playbackState = "playing"; }catch(e){}
             toggleRecording();
           });
-        });
-      }catch(e){}
+        }catch(e){}
+      });
     }
-    toast("roomToast","Botón del auricular activado: una pulsación del botón del micro empieza a grabar y otra envía. Si tu iPhone no responde, usa el botón naranja de la pantalla.");
+    toast("roomToast","Botón del auricular activado: una pulsación del botón del micro empieza a grabar y otra envía. Si tu móvil no responde, usa el botón naranja de la pantalla.");
   } else {
     audio.pause();
     if ("mediaSession" in navigator){
-      try{ ["play","pause","stop"].forEach(function(a){ navigator.mediaSession.setActionHandler(a, null); }); }catch(e){}
+      try{ navigator.mediaSession.playbackState = "none"; }catch(e){}
+      HEADSET_ACTIONS.forEach(function(a){
+        try{ navigator.mediaSession.setActionHandler(a, null); }catch(e){}
+      });
     }
     if (state.recording) stopRecording(false);
   }
@@ -805,8 +1283,16 @@ $("createBtn").addEventListener("click", function(){ enterRoom(makeCode()); });
 $("joinBtn").addEventListener("click", function(){
   enterRoom($("codeInput").value.trim().toUpperCase());
 });
+/* En cuanto se escribe un código, desaparece la opción de crear sala;
+   si se borra el código, vuelve a aparecer. */
+function syncCreateVisibility(){
+  var has = $("codeInput").value.trim().length > 0;
+  $("createWrap").classList.toggle("gone", has);
+  $("joinBtn").classList.toggle("ready", $("codeInput").value.trim().length === 5);
+}
 $("codeInput").addEventListener("input", function(){
   this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0,5);
+  syncCreateVisibility();
 });
 $("codeInput").addEventListener("keydown", function(e){
   if (e.key === "Enter") $("joinBtn").click();
@@ -823,6 +1309,35 @@ $("copyCodeBtn").addEventListener("click", function(){
   } else done();
 });
 $("headsetToggle").addEventListener("change", function(){ setHeadset(this.checked); });
+$("micBtn").addEventListener("click", activateMic);
+
+/* Activar sonido: un toque desbloquea y suenan los mensajes en cola. */
+$("soundBtn").addEventListener("click", function(){
+  showSoundBlocked(false);
+  primeAudio();
+  setTimeout(pumpQueue, 60);
+});
+/* Cualquier toque dentro de la sala re-ceba el sonido (iPhone). */
+function wakeAudio(){
+  if (!state.room || state.leaving) return;
+  keepAwake(true);
+  if (state.soundBlocked){ showSoundBlocked(false); primeAudio(); setTimeout(pumpQueue, 60); }
+  else {
+    if (state.audioCtx && state.audioCtx.state !== "running")
+      state.audioCtx.resume().catch(function(){});
+    pumpQueue();
+  }
+}
+$("roomView").addEventListener("pointerdown", wakeAudio);
+["pointerup","touchend"].forEach(function(ev){
+  document.addEventListener(ev, function(){
+    if (state.room && !state.leaving && !state.recording) wakeAudio();
+  }, true);
+});
+/* Al volver a la pantalla (desbloquear el móvil), reanudar y vaciar la cola. */
+document.addEventListener("visibilitychange", function(){
+  if (document.visibilityState === "visible") wakeAudio();
+});
 
 var ptt = $("ptt");
 ptt.addEventListener("pointerdown", function(e){
@@ -849,7 +1364,24 @@ window.addEventListener("beforeunload", function(){ publishPresence(true); });
 (function(){
   var m = /[#?&]sala=([A-Za-z0-9]{5})/.exec(location.hash + location.search);
   if (m) $("codeInput").value = m[1].toUpperCase();
+  syncCreateVisibility();
+  /* Si este navegador no deja usar el micrófono aquí (p. ej. abierto dentro
+     de WhatsApp u otra app), avisar desde el principio, no al hablar. */
+  if (!micAvailable()) showMicWarn();
 })();
+
+/* Gancho de pruebas: solo con ?test=1 en la dirección */
+if (/[?&]test=1/.test(location.search)){
+  window.__walkieTest = {
+    state:state, micEnv:micEnv, micDiag:micDiag, ensureMic:ensureMic,
+    activateMic:activateMic, startRecording:startRecording,
+    stopRecording:stopRecording, toggleRecording:toggleRecording,
+    processRecording:processRecording, adpcmEncode:adpcmEncode,
+    adpcmDecode:adpcmDecode, pumpQueue:pumpQueue, playMessage:playMessage,
+    setHeadset:setHeadset, enterRoom:enterRoom, leaveRoom:leaveRoom,
+    onMessage:onMessage, requestMicStream:requestMicStream
+  };
+}
 </script>
 </body>
 </html>
